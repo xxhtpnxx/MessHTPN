@@ -596,12 +596,7 @@ static NSString *HTClean(NSString *s) {
     }
 }
 
-- (void)call {
-    NSCharacterSet *drop = [NSCharacterSet characterSetWithCharactersInString:@"+0123456789"].invertedSet;
-    NSString *num = [[_phone.text ?: @"" componentsSeparatedByCharactersInSet:drop] componentsJoinedByString:@""];
-    NSURL *url = num.length ? [NSURL URLWithString:[@"tel:" stringByAppendingString:num]] : nil;
-    if (url) [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
-}
+- (void)call { HTCall(_phone.text); }
 
 - (void)confirmDelete {
     UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Xóa khách này?" message:@"Ảnh của khách cũng bị xóa. Không khôi phục lại được."

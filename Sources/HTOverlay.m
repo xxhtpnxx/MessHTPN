@@ -151,8 +151,8 @@ static NSArray<HTCustomer *> *HTPossibleMatches(HTThread *t, NSArray<HTCustomer 
     if (!all) { [self showCard:nil]; return; } // không ở trong chat, hoặc lỗi dữ liệu: danh sách sẽ báo
     HTCustomer *match = HTExactMatch(thread, all);
     if (match) {
-        // Khách gắn từ bản cũ chưa có ảnh đại diện: bổ sung luôn.
-        NSString *file = thread.avatar && !match.avatar.length && thread.key.length ? HTPhotoImport(thread.avatar, nil) : nil;
+        // Mở thẻ từ đúng chat thì cập nhật luôn ảnh đại diện mới nhất.
+        NSString *file = thread.avatar && thread.key.length ? HTPhotoImport(thread.avatar, nil) : nil;
         if (file) [HTStore.shared setAvatar:file for:match];
         HTEditViewController *card = [[HTEditViewController alloc] initWithCustomer:match];
         card.chatAvatar = thread.avatar;
@@ -343,6 +343,7 @@ static HTOverlayWindow *gWindow;
     gWindow = [[HTOverlayWindow alloc] initWithWindowScene:scene];
     gWindow.windowLevel = UIWindowLevelNormal + 1;
     gWindow.backgroundColor = UIColor.clearColor;
+    gWindow.overrideUserInterfaceStyle = HTStyle();
     gWindow.rootViewController = [HTRootViewController new];
     gWindow.hidden = NO;
     NSTimer *timer = [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *t) {

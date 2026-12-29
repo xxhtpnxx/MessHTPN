@@ -172,20 +172,6 @@ static void HTCollectSquares(UIView *view, UIWindow *window, CGFloat bottom, NSM
     for (UIView *sub in view.subviews) HTCollectSquares(sub, window, bottom, out, budget);
 }
 
-/// Ảnh gốc trong UIImageView, bỏ qua icon một màu.
-static UIImage *HTPhotoInside(UIView *view, int depth) {
-    if (depth > 6 || view.hidden) return nil;
-    if ([view isKindOfClass:UIImageView.class]) {
-        UIImage *i = ((UIImageView *)view).image;
-        if (i && !i.isSymbolImage && i.renderingMode != UIImageRenderingModeAlwaysTemplate && i.size.width * i.scale >= 48) return i;
-    }
-    for (UIView *sub in view.subviews) {
-        UIImage *i = HTPhotoInside(sub, depth + 1);
-        if (i) return i;
-    }
-    return nil;
-}
-
 /// Ảnh thật có nhiều mức sáng; icon, khung chờ tải hoặc vùng trống thì gần như một màu.
 static BOOL HTLooksLikePhoto(UIImage *image) {
     enum { N = 16 };
@@ -202,6 +188,26 @@ static BOOL HTLooksLikePhoto(UIImage *image) {
     for (int y = 4; y < 12; y++) for (int x = 4; x < 12; x++) levels[px[y * N + x] / 16]++; // chỉ xét giữa ảnh, tránh viền tròn
     for (int i = 0; i < 16; i++) used += levels[i] > 0;
     return used >= 3;
+}
+
+/// Ảnh gốc trong UIImageView hoặc layer, bỏ qua icon một màu. Lấy ảnh gốc thì không dính chấm xanh đang hoạt động.
+static UIImage *HTPhotoInside(UIView *view, int depth) {
+    if (depth > 6 || view.hidden) return nil;
+    if ([view isKindOfClass:UIImageView.class]) {
+        UIImage *i = ((UIImageView *)view).image;
+        if (i && !i.isSymbolImage && i.renderingMode != UIImageRenderingModeAlwaysTemplate && i.size.width * i.scale >= 48) return i;
+    }
+    id contents = view.layer.contents;
+    CGFloat w = view.bounds.size.width, h = view.bounds.size.height;
+    if (contents && w >= 24 && fabs(w - h) < 2 && CFGetTypeID((__bridge CFTypeRef)contents) == CGImageGetTypeID()) {
+        UIImage *i = [UIImage imageWithCGImage:(__bridge CGImageRef)contents];
+        if (i.size.width >= 48 && HTLooksLikePhoto(i)) return i;
+    }
+    for (UIView *sub in view.subviews) {
+        UIImage *i = HTPhotoInside(sub, depth + 1);
+        if (i) return i;
+    }
+    return nil;
 }
 
 static UIImage *HTAvatarFrom(UIViewController *vc) {
@@ -231,10 +237,13 @@ static UIImage *HTAvatarFrom(UIViewController *vc) {
     for (UIView *v in left) {
         UIImage *image = HTPhotoInside(v, 0);
         if (!image) {
+            UIView *target = v;
+            for (UIView *s in left)
+                if (s != v && [s isDescendantOfView:target] && s.bounds.size.width >= v.bounds.size.width * 0.8) target = s;
             UIGraphicsImageRendererFormat *f = [UIGraphicsImageRendererFormat preferredFormat];
             f.scale = 3;
-            image = [[[UIGraphicsImageRenderer alloc] initWithSize:v.bounds.size format:f] imageWithActions:^(UIGraphicsImageRendererContext *c) {
-                [v drawViewHierarchyInRect:v.bounds afterScreenUpdates:NO];
+            image = [[[UIGraphicsImageRenderer alloc] initWithSize:target.bounds.size format:f] imageWithActions:^(UIGraphicsImageRendererContext *c) {
+                [target drawViewHierarchyInRect:target.bounds afterScreenUpdates:NO];
             }];
         }
         if (HTLooksLikePhoto(image)) return image;

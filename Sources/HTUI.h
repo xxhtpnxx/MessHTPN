@@ -9,6 +9,10 @@ UIImage *HTDot(uint32_t rgb);
 void HTShowError(UIViewController *from, NSString *title, NSError *_Nullable error);
 BOOL HTLockEnabled(void);
 void HTSetLockEnabled(BOOL enabled);
+/// Sáng hoặc tối theo lựa chọn của người dùng; chưa chọn thì theo máy.
+UIUserInterfaceStyle HTStyle(void);
+void HTSetDark(BOOL dark, UIWindow *_Nullable window);
+void HTCall(NSString *phone);
 
 #pragma mark - Ảnh
 

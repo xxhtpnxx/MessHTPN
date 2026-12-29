@@ -13,6 +13,42 @@ void HTShowError(UIViewController *from, NSString *title, NSError *error) {
 BOOL HTLockEnabled(void) { return ![NSUserDefaults.standardUserDefaults boolForKey:kLockOffKey]; }
 void HTSetLockEnabled(BOOL enabled) { [NSUserDefaults.standardUserDefaults setBool:!enabled forKey:kLockOffKey]; }
 
+static NSString *const kStyleKey = @"MessHTPN.style";
+
+UIUserInterfaceStyle HTStyle(void) {
+    NSInteger s = [NSUserDefaults.standardUserDefaults integerForKey:kStyleKey];
+    return s == UIUserInterfaceStyleLight || s == UIUserInterfaceStyleDark ? s : UIUserInterfaceStyleUnspecified;
+}
+
+void HTSetDark(BOOL dark, UIWindow *window) {
+    [NSUserDefaults.standardUserDefaults setInteger:dark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight forKey:kStyleKey];
+    if (!window) return;
+    [UIView transitionWithView:window duration:0.25 options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction
+                    animations:^{ window.overrideUserInterfaceStyle = HTStyle(); } completion:nil];
+}
+
+void HTCall(NSString *phone) {
+    NSCharacterSet *drop = [NSCharacterSet characterSetWithCharactersInString:@"+0123456789"].invertedSet;
+    NSString *num = [[phone ?: @"" componentsSeparatedByCharactersInSet:drop] componentsJoinedByString:@""];
+    NSURL *url = num.length ? [NSURL URLWithString:[@"tel:" stringByAppendingString:num]] : nil;
+    if (url) [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+}
+
+/// "Hôm nay 08:12", "Hôm qua 21:40", "25/12 14:05", hoặc "25/12/2025 14:05" nếu khác năm.
+static NSString *HTWhen(NSDate *date) {
+    static NSDateFormatter *df;
+    if (!df) {
+        df = [NSDateFormatter new];
+        df.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"]; // luôn 24 giờ, dương lịch
+    }
+    df.timeZone = NSTimeZone.localTimeZone;
+    NSCalendar *cal = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian];
+    if ([cal isDateInToday:date]) df.dateFormat = @"'Hôm nay' HH:mm";
+    else if ([cal isDateInYesterday:date]) df.dateFormat = @"'Hôm qua' HH:mm";
+    else df.dateFormat = [cal isDate:date equalToDate:[NSDate date] toUnitGranularity:NSCalendarUnitYear] ? @"dd/MM HH:mm" : @"dd/MM/yyyy HH:mm";
+    return [df stringFromDate:date];
+}
+
 #pragma mark - Dòng khách
 
 @interface HTCustomerCell : UITableViewCell
@@ -23,7 +59,8 @@ void HTSetLockEnabled(BOOL enabled) { [NSUserDefaults.standardUserDefaults setBo
 @implementation HTCustomerCell {
     UIImageView *_photo;
     UILabel *_name, *_note, *_detail, *_tag;
-    UIButton *_chat;
+    UIButton *_chat, *_phone;
+    NSString *_number;
     NSString *_file;
 }
 
@@ -49,7 +86,11 @@ void HTSetLockEnabled(BOOL enabled) { [NSUserDefaults.standardUserDefaults setBo
         [_chat setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         [_chat addTarget:self action:@selector(chat) forControlEvents:UIControlEventTouchUpInside];
         [_chat.heightAnchor constraintEqualToConstant:36].active = YES;
-        UIStackView *text = [[UIStackView alloc] initWithArrangedSubviews:@[_name, _tag, _note, _detail]];
+        _phone = [UIButton buttonWithType:UIButtonTypeSystem];
+        _phone.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+        [_phone addTarget:self action:@selector(call) forControlEvents:UIControlEventTouchUpInside];
+        [_phone.heightAnchor constraintEqualToConstant:26].active = YES;
+        UIStackView *text = [[UIStackView alloc] initWithArrangedSubviews:@[_name, _tag, _phone, _note, _detail]];
         text.axis = UILayoutConstraintAxisVertical;
         text.spacing = 3;
         UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[_photo, text, _chat]];
@@ -71,6 +112,8 @@ void HTSetLockEnabled(BOOL enabled) { [NSUserDefaults.standardUserDefaults setBo
     return self;
 }
 
+- (void)call { HTCall(_number); }
+
 - (void)chat { if (self.onChat) self.onChat(); }
 
 - (void)show:(HTCustomer *)c {
@@ -90,7 +133,6 @@ void HTSetLockEnabled(BOOL enabled) { [NSUserDefaults.standardUserDefaults setBo
     _note.hidden = !note.length;
     _name.text = c.name.length ? c.name : c.phone;
     NSMutableArray *sub = [NSMutableArray array];
-    if (c.name.length && c.phone.length) [sub addObject:c.phone];
     if (c.address.length) [sub addObject:c.address];
     _detail.text = [sub componentsJoinedByString:@" · "];
     _detail.hidden = !sub.count;
@@ -99,9 +141,24 @@ void HTSetLockEnabled(BOOL enabled) { [NSUserDefaults.standardUserDefaults setBo
     NSTextAttachment *dot = [NSTextAttachment textAttachmentWithImage:HTDot(label.rgb)];
     NSMutableAttributedString *tag = [[NSAttributedString attributedStringWithAttachment:dot] mutableCopy];
     [tag appendAttributedString:[[NSAttributedString alloc] initWithString:[@" " stringByAppendingString:label.name]]];
+    [tag appendAttributedString:[[NSAttributedString alloc] initWithString:[@" · " stringByAppendingString:HTWhen(c.createdAt)]
+                                                                attributes:@{NSForegroundColorAttributeName: UIColor.secondaryLabelColor}]];
     _tag.attributedText = tag;
 
     // Ưu tiên ảnh đại diện (tròn); chưa có thì dùng ảnh đầu tiên trong thẻ (bo góc).
+    _number = c.phone;
+    BOOL has = c.phone.length > 0;
+    UIButtonConfiguration *call = UIButtonConfiguration.plainButtonConfiguration;
+    call.attributedTitle = [[NSAttributedString alloc] initWithString:has ? c.phone : @"Chưa có SĐT"
+                                                           attributes:@{NSFontAttributeName: [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline]}];
+    call.image = [UIImage systemImageNamed:has ? @"phone.fill" : @"phone"];
+    call.preferredSymbolConfigurationForImage = [UIImageSymbolConfiguration configurationWithPointSize:11];
+    call.imagePadding = 5;
+    call.contentInsets = NSDirectionalEdgeInsetsZero;
+    call.baseForegroundColor = has ? UIColor.systemBlueColor : UIColor.secondaryLabelColor;
+    _phone.configuration = call;
+    _phone.userInteractionEnabled = has; // chưa có số thì chạm vào là mở thẻ như cả dòng
+    _phone.accessibilityLabel = has ? [@"Gọi " stringByAppendingString:c.phone] : @"Chưa có SĐT";
     _file = c.avatar.length ? c.avatar : c.photos.firstObject;
     _photo.layer.cornerRadius = c.avatar.length || !_file ? 30 : 10;
     _photo.image = [UIImage systemImageNamed:@"person.fill"];
@@ -131,6 +188,8 @@ void HTSetLockEnabled(BOOL enabled) { [NSUserDefaults.standardUserDefaults setBo
     UISearchController *_search;
     UIBarButtonItem *_moreItem;
     HTChipBar *_chips;
+    UILabel *_count;
+    UISwitch *_dark;
     UILabel *_empty;
 }
 
@@ -174,7 +233,7 @@ void HTSetLockEnabled(BOOL enabled) { [NSUserDefaults.standardUserDefaults setBo
     _chips.selectedID = _filter;
     _chips.onPick = ^(int64_t labelID) { [weakSelf applyFilter:labelID]; };
     _chips.onChange = ^{ [weakSelf reload]; };
-    self.tableView.tableHeaderView = _chips;
+    self.tableView.tableHeaderView = [self header];
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
     [self.tableView registerClass:HTCustomerCell.class forCellReuseIdentifier:@"c"];
 
@@ -185,8 +244,38 @@ void HTSetLockEnabled(BOOL enabled) { [NSUserDefaults.standardUserDefaults setBo
     _empty.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
 }
 
+/// Nhãn, rồi tới số khách và công tắc sáng tối.
+- (UIView *)header {
+    UIView *box = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, HTChipBarHeight + 44)];
+    _chips.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [box addSubview:_chips];
+    _count = [UILabel new];
+    _count.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+    _count.textColor = UIColor.secondaryLabelColor;
+    _dark = [UISwitch new];
+    _dark.onTintColor = UIColor.systemIndigoColor;
+    _dark.accessibilityLabel = @"Chế độ tối";
+    [_dark addTarget:self action:@selector(toggleDark) forControlEvents:UIControlEventValueChanged];
+    UIImageView *sun = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"sun.max.fill"]];
+    UIImageView *moon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"moon.fill"]];
+    sun.tintColor = moon.tintColor = UIColor.secondaryLabelColor;
+    UIView *space = [UIView new];
+    [space setContentHuggingPriority:1 forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[_count, space, sun, _dark, moon]];
+    row.spacing = 8;
+    row.alignment = UIStackViewAlignmentCenter;
+    row.frame = CGRectMake(16, HTChipBarHeight, 288, 36);
+    row.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [box addSubview:row];
+    return box;
+}
+
+- (void)toggleDark { HTSetDark(_dark.on, self.view.window); }
+
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    UIUserInterfaceStyle style = HTStyle() ?: UITraitCollection.currentTraitCollection.userInterfaceStyle;
+    _dark.on = style == UIUserInterfaceStyleDark;
     [_chips reload]; // nhãn có thể vừa đổi trong thẻ khách
     [self reload];
 }
@@ -235,6 +324,8 @@ void HTSetLockEnabled(BOOL enabled) { [NSUserDefaults.standardUserDefaults setBo
         NSString *hay = HTFold([@[c.name, c.phone, c.address, c.note, c.threadTitle] componentsJoinedByString:@"\n"]);
         return [hay containsString:query];
     }]];
+    _count.text = _shown.count == _all.count ? [NSString stringWithFormat:@"%lu khách", (unsigned long)_all.count]
+                                             : [NSString stringWithFormat:@"%lu / %lu khách", (unsigned long)_shown.count, (unsigned long)_all.count];
     _empty.text = _all.count ? @"Không có khách nào khớp" : @"Chưa có khách nào.\nBấm + để thêm khách đầu tiên.";
     self.tableView.backgroundView = _shown.count ? nil : _empty;
     [self.tableView reloadData];
