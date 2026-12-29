@@ -21,7 +21,6 @@ static NSString *const kYKey = @"MessHTPN.buttonY";
 @interface HTRootViewController : UIViewController
 - (void)refreshButton;
 - (void)enteredBackground;
-- (void)resignedActive;
 - (void)enteringForeground;
 - (void)becameActive;
 @end
@@ -316,10 +315,12 @@ static NSArray<HTCustomer *> *HTPossibleMatches(HTThread *t, NSArray<HTCustomer 
     }];
 }
 
-- (void)resignedActive { [self showCover]; }
-
 - (void)enteredBackground {
-    if (self.presentedViewController && HTLockEnabled()) _needsUnlock = YES;
+    // Chỉ che khi thật sự rời app và đang bật khóa. Hộp gọi điện, Face ID, thông báo cũng làm app
+    // tạm mất tiêu điểm nhưng không phải rời app. iOS chụp ảnh đa nhiệm sau hàm này nên vẫn được che.
+    if (!self.presentedViewController || !HTLockEnabled()) return;
+    _needsUnlock = YES;
+    [self showCover];
 }
 
 - (void)enteringForeground { _autoPrompt = _needsUnlock; }
@@ -384,9 +385,6 @@ __attribute__((constructor)) static void HTInit(void) {
         [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:main usingBlock:^(NSNotification *n) {
             [HTOverlayWindow install];
             [root() becameActive];
-        }];
-        [nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:main usingBlock:^(NSNotification *n) {
-            [root() resignedActive];
         }];
         [nc addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:main usingBlock:^(NSNotification *n) {
             [root() enteredBackground];
