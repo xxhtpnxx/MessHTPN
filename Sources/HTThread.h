@@ -8,6 +8,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// Để dựng link mở lại chat: "loại:mã1,mã2". "" nếu không đọc được.
 @property (nonatomic, copy) NSString *link;
 @property (nonatomic, copy) NSString *title; // "" nếu không đọc được
+/// Ảnh đại diện trên thanh tiêu đề; chỉ có khi gọi loadAvatarInScene: và ảnh đã tải xong.
+@property (nonatomic, strong, nullable) UIImage *avatar;
+- (void)loadAvatarInScene:(nullable UIWindowScene *)scene;
 /// nil nếu không ở trong đoạn chat nào.
 + (nullable instancetype)currentInScene:(nullable UIWindowScene *)scene;
 /// Danh sách chat trong hộp thư (UITableView hoặc UICollectionView), nil nếu không thấy.

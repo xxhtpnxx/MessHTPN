@@ -106,6 +106,7 @@ static NSString *const kYKey = @"MessHTPN.buttonY";
 - (void)open {
     if (self.presentedViewController) return;
     HTThread *thread = [HTThread currentInScene:self.view.window.windowScene];
+    [thread loadAvatarInScene:self.view.window.windowScene]; // lấy trước khi màn hình bị Face ID che
     [self authenticate:^(BOOL ok) {
         if (ok && !self.presentedViewController) [self openThread:thread];
     }];
@@ -150,7 +151,11 @@ static NSArray<HTCustomer *> *HTPossibleMatches(HTThread *t, NSArray<HTCustomer 
     if (!all) { [self showCard:nil]; return; } // không ở trong chat, hoặc lỗi dữ liệu: danh sách sẽ báo
     HTCustomer *match = HTExactMatch(thread, all);
     if (match) {
+        // Khách gắn từ bản cũ chưa có ảnh đại diện: bổ sung luôn.
+        NSString *file = thread.avatar && !match.avatar.length && thread.key.length ? HTPhotoImport(thread.avatar, nil) : nil;
+        if (file) [HTStore.shared setAvatar:file for:match];
         HTEditViewController *card = [[HTEditViewController alloc] initWithCustomer:match];
+        card.chatAvatar = thread.avatar;
         if (!match.threadTitle.length) card.thread = thread;
         if (!thread.key.length) card.notice = @"Nhận theo tên chat, hãy kiểm tra đúng người";
         [self showCard:card];
@@ -176,6 +181,7 @@ static NSArray<HTCustomer *> *HTPossibleMatches(HTThread *t, NSArray<HTCustomer 
         HTCustomer *c = [HTCustomer new];
         HTEditViewController *card = [[HTEditViewController alloc] initWithCustomer:c];
         card.thread = thread;
+        card.chatAvatar = thread.avatar;
         [card fillName:thread.title];
         [self showCard:card];
     }]];
@@ -201,6 +207,7 @@ static NSArray<HTCustomer *> *HTPossibleMatches(HTThread *t, NSArray<HTCustomer 
 - (void)attach:(HTCustomer *)customer to:(HTThread *)thread {
     HTEditViewController *card = [[HTEditViewController alloc] initWithCustomer:customer];
     card.thread = thread;
+    card.chatAvatar = thread.avatar;
     card.notice = @"Kiểm tra đúng khách rồi bấm Lưu để gắn với đoạn chat này";
     [self showCard:card];
 }
@@ -211,6 +218,7 @@ static NSArray<HTCustomer *> *HTPossibleMatches(HTThread *t, NSArray<HTCustomer 
     list.onPick = ^(HTCustomer *c) {
         HTEditViewController *card = [[HTEditViewController alloc] initWithCustomer:c];
         card.thread = thread;
+        card.chatAvatar = thread.avatar;
         card.notice = @"Kiểm tra đúng khách rồi bấm Lưu để gắn với đoạn chat này";
         UINavigationController *nav = weakList.navigationController;
         // Thay danh sách chọn bằng danh sách thường, để bấm Lưu xong quay về đúng chỗ.

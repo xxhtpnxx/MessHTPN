@@ -8,7 +8,7 @@
 - (instancetype)init {
     if ((self = [super init])) {
         _name = @""; _phone = @""; _address = @""; _note = @"";
-        _threadKey = @""; _threadTitle = @""; _threadLink = @"";
+        _threadKey = @""; _threadTitle = @""; _threadLink = @""; _avatar = @"";
         _photos = @[];
         _labelID = HTDefaultLabelID;
         _createdAt = [NSDate date];
@@ -36,6 +36,9 @@ static const char *const kSchemaV2 =
 static const char *const kSchemaV3 =
     "ALTER TABLE customers ADD COLUMN thread_link TEXT NOT NULL DEFAULT '';"
     "PRAGMA user_version = 3;";
+static const char *const kSchemaV4 =
+    "ALTER TABLE customers ADD COLUMN avatar TEXT NOT NULL DEFAULT '';"
+    "PRAGMA user_version = 4;";
 
 static void HTBind(sqlite3_stmt *st, int i, NSString *s) {
     sqlite3_bind_text(st, i, (s ?: @"").UTF8String, -1, SQLITE_TRANSIENT);
@@ -107,16 +110,17 @@ static NSString *HTColumn(sqlite3_stmt *st, int i) {
     int version = sqlite3_step(st) == SQLITE_ROW ? sqlite3_column_int(st, 0) : -1;
     sqlite3_finalize(st);
     if (version < 0) return NO;
-    if (version >= 3) return YES;
+    if (version >= 4) return YES;
     if (![self exec:"BEGIN IMMEDIATE"]) return NO;
     if (version < 2 && !([self exec:kSchemaV1] && [self exec:kSchemaV2])) return NO;
-    return [self exec:kSchemaV3] && [self exec:"COMMIT"];
+    if (version < 3 && ![self exec:kSchemaV3]) return NO;
+    return [self exec:kSchemaV4] && [self exec:"COMMIT"];
 }
 
 /// Ảnh đã chọn nhưng không lưu (bấm Hủy, app bị tắt) được dọn ở lần mở sau.
 - (void)removeOrphanPhotos {
     sqlite3_stmt *st = NULL;
-    if (sqlite3_prepare_v2(_db, "SELECT file FROM photos", -1, &st, NULL) != SQLITE_OK) return;
+    if (sqlite3_prepare_v2(_db, "SELECT file FROM photos UNION SELECT avatar FROM customers", -1, &st, NULL) != SQLITE_OK) return;
     NSMutableSet *known = [NSMutableSet set];
     int rc;
     while ((rc = sqlite3_step(st)) == SQLITE_ROW) [known addObject:HTColumn(st, 0)];
@@ -147,7 +151,7 @@ static NSString *HTColumn(sqlite3_stmt *st, int i) {
     sqlite3_finalize(st);
     if (rc != SQLITE_DONE) return nil;
 
-    if (sqlite3_prepare_v2(_db, "SELECT id,name,phone,address,note,label,created,updated,thread_key,thread_title,thread_link "
+    if (sqlite3_prepare_v2(_db, "SELECT id,name,phone,address,note,label,created,updated,thread_key,thread_title,thread_link,avatar "
                                 "FROM customers ORDER BY updated DESC", -1, &st, NULL) != SQLITE_OK) {
         [self fail:error];
         return nil;
@@ -166,6 +170,7 @@ static NSString *HTColumn(sqlite3_stmt *st, int i) {
         c.threadKey = HTColumn(st, 8);
         c.threadTitle = HTColumn(st, 9);
         c.threadLink = HTColumn(st, 10);
+        c.avatar = HTColumn(st, 11);
         c.photos = photos[@(c.rowID)] ?: @[];
         [out addObject:c];
     }
@@ -193,10 +198,13 @@ static NSString *HTColumn(sqlite3_stmt *st, int i) {
     return ok;
 }
 
-- (NSArray<NSString *> *)photosOf:(int64_t)customer {
+- (NSArray<NSString *> *)photosOf:(int64_t)customer { return [self files:"SELECT file FROM photos WHERE customer=?1" of:customer]; }
+- (NSArray<NSString *> *)avatarOf:(int64_t)customer { return [self files:"SELECT avatar FROM customers WHERE id=?1 AND avatar<>''" of:customer]; }
+
+- (NSArray<NSString *> *)files:(const char *)sql of:(int64_t)customer {
     NSMutableArray *out = [NSMutableArray array];
     sqlite3_stmt *st = NULL;
-    if (sqlite3_prepare_v2(_db, "SELECT file FROM photos WHERE customer=?1", -1, &st, NULL) != SQLITE_OK) return out;
+    if (sqlite3_prepare_v2(_db, sql, -1, &st, NULL) != SQLITE_OK) return out;
     sqlite3_bind_int64(st, 1, customer);
     while (sqlite3_step(st) == SQLITE_ROW) [out addObject:HTColumn(st, 0)];
     sqlite3_finalize(st);
@@ -215,14 +223,15 @@ static NSString *HTColumn(sqlite3_stmt *st, int i) {
     NSDate *now = [NSDate date];
     NSNumber *updated = @((double)now.timeIntervalSince1970);
     BOOL insert = c.rowID == 0;
+    NSArray *oldAvatar = [self avatarOf:c.rowID];
     BOOL ok = insert
-        ? [self run:"INSERT INTO customers(name,phone,address,note,label,thread_key,thread_title,updated,created,thread_link) "
-                    "VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)"
+        ? [self run:"INSERT INTO customers(name,phone,address,note,label,thread_key,thread_title,updated,created,thread_link,avatar) "
+                    "VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)"
                args:@[c.name, c.phone, c.address, c.note, @(c.labelID), c.threadKey, c.threadTitle, updated,
-                      @((double)c.createdAt.timeIntervalSince1970), c.threadLink]]
-        : [self run:"UPDATE customers SET name=?1,phone=?2,address=?3,note=?4,label=?5,thread_key=?6,thread_title=?7,updated=?8,thread_link=?10 "
+                      @((double)c.createdAt.timeIntervalSince1970), c.threadLink, c.avatar]]
+        : [self run:"UPDATE customers SET name=?1,phone=?2,address=?3,note=?4,label=?5,thread_key=?6,thread_title=?7,updated=?8,thread_link=?10,avatar=?11 "
                     "WHERE id=?9"
-               args:@[c.name, c.phone, c.address, c.note, @(c.labelID), c.threadKey, c.threadTitle, updated, @(c.rowID), c.threadLink]];
+               args:@[c.name, c.phone, c.address, c.note, @(c.labelID), c.threadKey, c.threadTitle, updated, @(c.rowID), c.threadLink, c.avatar]];
     if (!ok) return [self rollback:error];
     int64_t rowID = insert ? sqlite3_last_insert_rowid(_db) : c.rowID;
 
@@ -239,10 +248,20 @@ static NSString *HTColumn(sqlite3_stmt *st, int i) {
             return [self rollback:error];
     if (![self exec:"COMMIT"]) return [self rollback:error];
     [self deletePhotoFiles:old except:c.photos];
+    [self deletePhotoFiles:oldAvatar except:@[c.avatar]];
     c.rowID = rowID;
     c.updatedAt = now;
     _revision++;
     return YES;
+}
+
+- (void)setAvatar:(NSString *)file for:(HTCustomer *)c {
+    if (![self open:nil]) return;
+    NSArray *old = [self avatarOf:c.rowID];
+    if (![self run:"UPDATE customers SET avatar=?1 WHERE id=?2" args:@[file, @(c.rowID)]]) return;
+    [self deletePhotoFiles:old except:@[file]];
+    c.avatar = file;
+    _revision++;
 }
 
 - (void)setThreadLink:(NSString *)link for:(HTCustomer *)c {
@@ -255,7 +274,7 @@ static NSString *HTColumn(sqlite3_stmt *st, int i) {
 - (BOOL)remove:(HTCustomer *)c error:(NSError **)error {
     if (![self open:error]) return NO;
     if (![self exec:"BEGIN IMMEDIATE"]) return [self fail:error];
-    NSArray *old = [self photosOf:c.rowID];
+    NSArray *old = [[self photosOf:c.rowID] arrayByAddingObjectsFromArray:[self avatarOf:c.rowID]];
     if (![self run:"DELETE FROM photos WHERE customer=?1" args:@[@(c.rowID)]] ||
         ![self run:"DELETE FROM customers WHERE id=?1" args:@[@(c.rowID)]] || ![self exec:"COMMIT"])
         return [self rollback:error];

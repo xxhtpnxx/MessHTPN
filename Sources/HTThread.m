@@ -129,7 +129,7 @@ static void HTCollectText(UIView *view, UIWindow *window, CGFloat bottom, NSMuta
     else if (!view.subviews.count && ![view isKindOfClass:UIControl.class]) text = view.accessibilityLabel;
     text = HTCleanTitle(text ?: @"");
     if (text && CGRectGetMaxY(r) <= bottom + 4 && CGRectGetWidth(r) > 0 && CGRectGetMinX(r) >= 0)
-        [out addObject:@[text, @(CGRectGetMinY(r)), @(CGRectGetMinX(r))]];
+        [out addObject:@[text, @(CGRectGetMinY(r)), @(CGRectGetMinX(r)), @(fabs(r.size.width - r.size.height) < 2)]];
     for (UIView *sub in view.subviews) HTCollectText(sub, window, bottom, out, budget);
 }
 
@@ -158,6 +158,88 @@ static NSString *HTTitleFrom(UIViewController *vc) {
         return [a[2] compare:b[2]];
     }];
     return texts.firstObject[0] ?: @"";
+}
+
+#pragma mark - Ảnh đại diện
+
+static void HTCollectSquares(UIView *view, UIWindow *window, CGFloat bottom, NSMutableArray<UIView *> *out, int *budget) {
+    if (view.hidden || view.alpha < 0.05 || --*budget < 0 || [view isKindOfClass:UIScrollView.class]) return;
+    CGRect r = [view convertRect:view.bounds toView:window];
+    if (CGRectGetMinY(r) > bottom) return;
+    CGFloat w = CGRectGetWidth(r), h = CGRectGetHeight(r);
+    if (w >= 24 && w <= 64 && fabs(w - h) < 2 && CGRectGetMinX(r) >= 0 && CGRectGetMaxY(r) <= bottom + 4 && ![view isKindOfClass:UILabel.class])
+        [out addObject:view];
+    for (UIView *sub in view.subviews) HTCollectSquares(sub, window, bottom, out, budget);
+}
+
+/// Ảnh gốc trong UIImageView, bỏ qua icon một màu.
+static UIImage *HTPhotoInside(UIView *view, int depth) {
+    if (depth > 6 || view.hidden) return nil;
+    if ([view isKindOfClass:UIImageView.class]) {
+        UIImage *i = ((UIImageView *)view).image;
+        if (i && !i.isSymbolImage && i.renderingMode != UIImageRenderingModeAlwaysTemplate && i.size.width * i.scale >= 48) return i;
+    }
+    for (UIView *sub in view.subviews) {
+        UIImage *i = HTPhotoInside(sub, depth + 1);
+        if (i) return i;
+    }
+    return nil;
+}
+
+/// Ảnh thật có nhiều mức sáng; icon, khung chờ tải hoặc vùng trống thì gần như một màu.
+static BOOL HTLooksLikePhoto(UIImage *image) {
+    enum { N = 16 };
+    unsigned char px[N * N] = {0};
+    CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
+    CGContextRef ctx = CGBitmapContextCreate(px, N, N, 8, N, gray, (CGBitmapInfo)kCGImageAlphaNone);
+    CGColorSpaceRelease(gray);
+    if (!ctx || !image) { CGContextRelease(ctx); return NO; }
+    UIGraphicsPushContext(ctx);
+    [image drawInRect:CGRectMake(0, 0, N, N)];
+    UIGraphicsPopContext();
+    CGContextRelease(ctx);
+    int levels[16] = {0}, used = 0;
+    for (int y = 4; y < 12; y++) for (int x = 4; x < 12; x++) levels[px[y * N + x] / 16]++; // chỉ xét giữa ảnh, tránh viền tròn
+    for (int i = 0; i < 16; i++) used += levels[i] > 0;
+    return used >= 3;
+}
+
+static UIImage *HTAvatarFrom(UIViewController *vc) {
+    UIWindow *w = vc.view.window;
+    UIView *root = vc.navigationController.view ?: vc.view;
+    CGFloat bottom = w.safeAreaInsets.top + 56;
+    NSMutableArray<UIView *> *squares = [NSMutableArray array];
+    int budget = 1500;
+    HTCollectSquares(root, w, bottom, squares, &budget);
+
+    // Ảnh đại diện nằm sát bên trái tên. Không thấy tên thì chỉ xét nửa trái thanh tiêu đề.
+    CGFloat limit = w.bounds.size.width / 2;
+    NSMutableArray *texts = [NSMutableArray array];
+    budget = 1500;
+    HTCollectText(root, w, bottom, texts, &budget);
+    // Ô vuông có nhãn trợ năng chính là ảnh đại diện chứ không phải chữ.
+    for (NSArray *t in texts) if ([t[2] doubleValue] > 40 && ![t[3] boolValue]) limit = MIN(limit, [t[2] doubleValue] + 4);
+    NSMutableArray<UIView *> *left = [NSMutableArray array];
+    for (UIView *v in squares)
+        if (CGRectGetMaxX([v convertRect:v.bounds toView:w]) <= limit) [left addObject:v];
+    [left sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
+        CGRect ra = [a convertRect:a.bounds toView:w], rb = [b convertRect:b.bounds toView:w];
+        CGFloat d = CGRectGetMaxX(rb) - CGRectGetMaxX(ra);
+        if (fabs(d) > 8) return d > 0 ? NSOrderedDescending : NSOrderedAscending; // gần tên nhất trước
+        return [@(CGRectGetWidth(rb)) compare:@(CGRectGetWidth(ra))];              // rồi tới to nhất (nhóm: cả cụm ảnh)
+    }];
+    for (UIView *v in left) {
+        UIImage *image = HTPhotoInside(v, 0);
+        if (!image) {
+            UIGraphicsImageRendererFormat *f = [UIGraphicsImageRendererFormat preferredFormat];
+            f.scale = 3;
+            image = [[[UIGraphicsImageRenderer alloc] initWithSize:v.bounds.size format:f] imageWithActions:^(UIGraphicsImageRendererContext *c) {
+                [v drawViewHierarchyInRect:v.bounds afterScreenUpdates:NO];
+            }];
+        }
+        if (HTLooksLikePhoto(image)) return image;
+    }
+    return nil;
 }
 
 #pragma mark - Tìm màn hình chat
@@ -222,6 +304,11 @@ static NSString *HTOtherUser(UIViewController *vc, id context) {
     return others.count == 1 ? others.anyObject : nil;
 }
 
+- (void)loadAvatarInScene:(UIWindowScene *)scene {
+    UIViewController *vc = HTChatController(scene);
+    self.avatar = vc ? HTAvatarFrom(vc) : nil;
+}
+
 + (UIViewController *)chatControllerInScene:(UIWindowScene *)scene { return HTChatController(scene); }
 
 + (UIScrollView *)inboxListInScene:(UIWindowScene *)scene {
@@ -279,6 +366,10 @@ static NSString *HTOtherUser(UIViewController *vc, id context) {
     if (t.link.length) {
         NSArray *parts = [t.link componentsSeparatedByString:@":"];
         [s appendFormat:@"Loại chat: %@, số mã: %lu\n", parts[0], (unsigned long)[parts[1] componentsSeparatedByString:@","].count];
+    }
+    if (t) {
+        [t loadAvatarInScene:scene];
+        [s appendFormat:@"Ảnh đại diện: %@\n", t.avatar ? [NSString stringWithFormat:@"%.0f px", t.avatar.size.width * t.avatar.scale] : @"KHÔNG"];
     }
     [s appendFormat:@"App delegate: %@\nScene delegate: %@\n", NSStringFromClass([(id)UIApplication.sharedApplication.delegate class]),
         NSStringFromClass([(id)scene.delegate class])];

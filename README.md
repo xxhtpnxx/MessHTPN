@@ -2,9 +2,11 @@
 
 Tweak iOS rootless (arm64, iOS 15 trở lên) giúp quản lý thông tin khách hàng ngay trong app Messenger.
 
-## Có gì ở v0.3
+## Có gì ở v0.4
 
 - Mở đoạn chat rồi bấm nút nổi: ra đúng thẻ khách đã gắn, hoặc tạo thẻ mới cho chat đó
+- Tự lấy tên và ảnh đại diện từ chat đang mở
+- Danh sách hiện ghi chú của từng khách, kèm nút **Mở chat**; nhãn xếp 2 dòng
 - Nút đổi sang màu nhãn khi chat đang mở đã có thẻ
 - Chạm vào đoạn chat trong thẻ (hoặc biểu tượng chat ở danh sách) để mở thẳng cuộc trò chuyện
 - Ảnh khách: chụp, chọn từ thư viện, hoặc chạm vào khung ảnh để dán (dùng được với CopyHTPN); hiển thị lớn, chạm để xem toàn màn hình và phóng to

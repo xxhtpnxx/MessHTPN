@@ -22,17 +22,15 @@ void HTSetLockEnabled(BOOL enabled) { [NSUserDefaults.standardUserDefaults setBo
 
 @implementation HTCustomerCell {
     UIImageView *_photo;
-    UILabel *_name, *_detail, *_tag;
+    UILabel *_name, *_note, *_detail, *_tag;
     UIButton *_chat;
     NSString *_file;
 }
 
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuse {
     if ((self = [super initWithStyle:style reuseIdentifier:reuse])) {
-        self.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         _photo = [UIImageView new];
         _photo.clipsToBounds = YES;
-        _photo.layer.cornerRadius = 10;
         _photo.backgroundColor = UIColor.tertiarySystemFillColor;
         _photo.tintColor = UIColor.secondaryLabelColor;
         _name = [UILabel new];
@@ -41,14 +39,17 @@ void HTSetLockEnabled(BOOL enabled) { [NSUserDefaults.standardUserDefaults setBo
         _detail.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
         _detail.textColor = UIColor.secondaryLabelColor;
         _detail.numberOfLines = 2;
+        _note = [UILabel new];
+        _note.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+        _note.numberOfLines = 3;
         _tag = [UILabel new];
         _tag.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
         _chat = [UIButton buttonWithType:UIButtonTypeSystem];
-        [_chat setImage:[UIImage systemImageNamed:@"bubble.left.and.bubble.right.fill"] forState:UIControlStateNormal];
-        _chat.accessibilityLabel = @"Mở cuộc trò chuyện";
+        [_chat setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [_chat setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         [_chat addTarget:self action:@selector(chat) forControlEvents:UIControlEventTouchUpInside];
-        [NSLayoutConstraint activateConstraints:@[[_chat.widthAnchor constraintEqualToConstant:44], [_chat.heightAnchor constraintEqualToConstant:44]]];
-        UIStackView *text = [[UIStackView alloc] initWithArrangedSubviews:@[_name, _detail, _tag]];
+        [_chat.heightAnchor constraintEqualToConstant:36].active = YES;
+        UIStackView *text = [[UIStackView alloc] initWithArrangedSubviews:@[_name, _tag, _note, _detail]];
         text.axis = UILayoutConstraintAxisVertical;
         text.spacing = 3;
         UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[_photo, text, _chat]];
@@ -59,12 +60,12 @@ void HTSetLockEnabled(BOOL enabled) { [NSUserDefaults.standardUserDefaults setBo
         [self.contentView addSubview:row];
         UIView *c = self.contentView;
         [NSLayoutConstraint activateConstraints:@[
-            [_photo.widthAnchor constraintEqualToConstant:64],
-            [_photo.heightAnchor constraintEqualToConstant:64],
+            [_photo.widthAnchor constraintEqualToConstant:60],
+            [_photo.heightAnchor constraintEqualToConstant:60],
             [row.topAnchor constraintEqualToAnchor:c.topAnchor constant:10],
             [row.bottomAnchor constraintEqualToAnchor:c.bottomAnchor constant:-10],
             [row.leadingAnchor constraintEqualToAnchor:c.leadingAnchor constant:16],
-            [row.trailingAnchor constraintEqualToAnchor:c.trailingAnchor constant:-8],
+            [row.trailingAnchor constraintEqualToAnchor:c.trailingAnchor constant:-16],
         ]];
     }
     return self;
@@ -73,7 +74,20 @@ void HTSetLockEnabled(BOOL enabled) { [NSUserDefaults.standardUserDefaults setBo
 - (void)chat { if (self.onChat) self.onChat(); }
 
 - (void)show:(HTCustomer *)c {
-    _chat.hidden = !(c.threadKey.length || c.threadTitle.length) || !self.onChat;
+    BOOL linked = c.threadKey.length || c.threadTitle.length;
+    UIButtonConfiguration *chat = linked ? UIButtonConfiguration.tintedButtonConfiguration : UIButtonConfiguration.grayButtonConfiguration;
+    chat.attributedTitle = [[NSAttributedString alloc] initWithString:linked ? @"Mở chat" : @"Gắn chat"
+                                                           attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold]}];
+    chat.image = [UIImage systemImageNamed:linked ? @"bubble.left.fill" : @"link"];
+    chat.preferredSymbolConfigurationForImage = [UIImageSymbolConfiguration configurationWithPointSize:12];
+    chat.imagePadding = 4;
+    chat.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    chat.contentInsets = NSDirectionalEdgeInsetsMake(6, 10, 6, 10);
+    _chat.configuration = chat;
+    _chat.hidden = !self.onChat;
+    NSString *note = [c.note stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    _note.text = note;
+    _note.hidden = !note.length;
     _name.text = c.name.length ? c.name : c.phone;
     NSMutableArray *sub = [NSMutableArray array];
     if (c.name.length && c.phone.length) [sub addObject:c.phone];
@@ -87,7 +101,9 @@ void HTSetLockEnabled(BOOL enabled) { [NSUserDefaults.standardUserDefaults setBo
     [tag appendAttributedString:[[NSAttributedString alloc] initWithString:[@" " stringByAppendingString:label.name]]];
     _tag.attributedText = tag;
 
-    _file = c.photos.firstObject;
+    // Ưu tiên ảnh đại diện (tròn); chưa có thì dùng ảnh đầu tiên trong thẻ (bo góc).
+    _file = c.avatar.length ? c.avatar : c.photos.firstObject;
+    _photo.layer.cornerRadius = c.avatar.length || !_file ? 30 : 10;
     _photo.image = [UIImage systemImageNamed:@"person.fill"];
     _photo.contentMode = UIViewContentModeCenter;
     if (!_file) return;
@@ -152,7 +168,7 @@ void HTSetLockEnabled(BOOL enabled) { [NSUserDefaults.standardUserDefaults setBo
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Đóng" style:UIBarButtonItemStylePlain
                                                                             target:self action:@selector(close)];
 
-    _chips = [[HTChipBar alloc] initWithFrame:CGRectMake(0, 0, 320, 52)];
+    _chips = [[HTChipBar alloc] initWithFrame:CGRectMake(0, 0, 320, HTChipBarHeight)];
     _chips.host = self;
     _chips.showsAll = YES;
     _chips.selectedID = _filter;
@@ -263,9 +279,25 @@ void HTSetLockEnabled(BOOL enabled) { [NSUserDefaults.standardUserDefaults setBo
     HTCustomerCell *cell = [tableView dequeueReusableCellWithIdentifier:@"c" forIndexPath:indexPath];
     HTCustomer *c = _shown[indexPath.row];
     __weak typeof(self) weakSelf = self;
-    cell.onChat = self.onPick ? nil : ^{ HTOpenChat(c, weakSelf); };
+    cell.onChat = self.onPick ? nil : ^{ [weakSelf chatFor:c]; };
     [cell show:c];
     return cell;
+}
+
+- (void)chatFor:(HTCustomer *)c {
+    if (c.threadKey.length || c.threadTitle.length) { HTOpenChat(c, self); return; }
+    UIWindowScene *scene = self.view.window.windowScene;
+    HTThread *thread = [HTThread currentInScene:scene];
+    if (!thread) {
+        HTShowError(self, @"Mở chat với khách này trong Messenger, rồi bấm nút nổi và chọn Gắn với khách đã có.", nil);
+        return;
+    }
+    [thread loadAvatarInScene:scene];
+    HTEditViewController *card = [[HTEditViewController alloc] initWithCustomer:c];
+    card.thread = thread;
+    card.chatAvatar = thread.avatar;
+    card.notice = [NSString stringWithFormat:@"Bấm Lưu để gắn khách này với chat đang mở: %@", thread.title];
+    [self.navigationController pushViewController:card animated:YES];
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {

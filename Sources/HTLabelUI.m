@@ -12,39 +12,60 @@ UIImage *HTDot(uint32_t rgb) {
 
 #pragma mark - Hàng nhãn
 
+static const CGFloat kChipHeight = 34, kChipGap = 8;
+const CGFloat HTChipBarHeight = 2 * 34 + 8 + 2 * 10;
+
 @implementation HTChipBar {
     UIScrollView *_scroll;
-    UIStackView *_stack;
+    NSMutableArray<UIButton *> *_chips;
+    NSMutableArray<NSNumber *> *_widths;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
         _selectedID = HTDefaultLabelID;
-        _scroll = [UIScrollView new];
+        _chips = [NSMutableArray array];
+        _widths = [NSMutableArray array];
+        _scroll = [[UIScrollView alloc] initWithFrame:self.bounds];
+        _scroll.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         _scroll.showsHorizontalScrollIndicator = NO;
         _scroll.contentInset = UIEdgeInsetsMake(0, 16, 0, 16);
-        _scroll.translatesAutoresizingMaskIntoConstraints = NO;
         [self addSubview:_scroll];
-        _stack = [UIStackView new];
-        _stack.spacing = 8;
-        _stack.alignment = UIStackViewAlignmentCenter;
-        _stack.translatesAutoresizingMaskIntoConstraints = NO;
-        [_scroll addSubview:_stack];
-        UILayoutGuide *c = _scroll.contentLayoutGuide;
-        [NSLayoutConstraint activateConstraints:@[
-            [_scroll.topAnchor constraintEqualToAnchor:self.topAnchor],
-            [_scroll.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
-            [_scroll.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
-            [_scroll.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
-            [_stack.topAnchor constraintEqualToAnchor:c.topAnchor],
-            [_stack.bottomAnchor constraintEqualToAnchor:c.bottomAnchor],
-            [_stack.leadingAnchor constraintEqualToAnchor:c.leadingAnchor],
-            [_stack.trailingAnchor constraintEqualToAnchor:c.trailingAnchor],
-            [_stack.heightAnchor constraintEqualToAnchor:_scroll.frameLayoutGuide.heightAnchor],
-        ]];
     }
     return self;
 }
+
+- (CGFloat)widthFrom:(NSUInteger)from to:(NSUInteger)to {
+    CGFloat w = 0;
+    for (NSUInteger i = from; i < to; i++) w += _widths[i].doubleValue + (i > from ? kChipGap : 0);
+    return w;
+}
+
+/// Chia nhãn thành 2 dòng dài gần bằng nhau, giữ thứ tự. Nhiều quá thì cả hai dòng cùng vuốt ngang.
+- (void)layoutChips {
+    NSUInteger n = _chips.count, split = n;
+    CGFloat best = CGFLOAT_MAX;
+    for (NSUInteger i = 1; i <= n; i++) {
+        CGFloat w = MAX([self widthFrom:0 to:i], [self widthFrom:i to:n]);
+        if (w < best) { best = w; split = i; }
+    }
+    CGFloat x = 0, y = 10;
+    for (NSUInteger i = 0; i < n; i++) {
+        if (i == split) { x = 0; y += kChipHeight + kChipGap; }
+        _chips[i].frame = CGRectMake(x, y, _widths[i].doubleValue, kChipHeight);
+        x += _widths[i].doubleValue + kChipGap;
+    }
+    _scroll.contentSize = CGSizeMake(n ? best : 0, HTChipBarHeight);
+}
+
+- (void)add:(UIButton *)chip title:(NSString *)title image:(BOOL)image {
+    CGFloat text = [title sizeWithAttributes:@{NSFontAttributeName: [self chipFont]}].width;
+    [_widths addObject:@(ceil(text) + 24 + (image ? 21 : 0))];
+    [_chips addObject:chip];
+    [_scroll addSubview:chip];
+}
+
+- (UIFont *)chipFont { return [UIFont systemFontOfSize:14 weight:UIFontWeightMedium]; }
 
 - (void)setSelectedID:(int64_t)selectedID {
     _selectedID = selectedID;
@@ -53,11 +74,13 @@ UIImage *HTDot(uint32_t rgb) {
 
 - (UIButton *)chip:(NSString *)title image:(UIImage *)image selected:(BOOL)selected color:(UIColor *)color action:(void (^)(void))action {
     UIButtonConfiguration *cfg = UIButtonConfiguration.grayButtonConfiguration;
-    cfg.title = title;
+    cfg.attributedTitle = [[NSAttributedString alloc] initWithString:title attributes:@{NSFontAttributeName: [self chipFont]}];
+    cfg.titleLineBreakMode = NSLineBreakByTruncatingTail;
     cfg.image = image;
+    cfg.preferredSymbolConfigurationForImage = [UIImageSymbolConfiguration configurationWithPointSize:11];
     cfg.imagePadding = 6;
     cfg.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
-    cfg.contentInsets = NSDirectionalEdgeInsetsMake(8, 12, 8, 12);
+    cfg.contentInsets = NSDirectionalEdgeInsetsMake(6, 10, 6, 10);
     cfg.baseForegroundColor = UIColor.labelColor;
     if (selected) {
         cfg.background.backgroundColor = [color colorWithAlphaComponent:0.22];
@@ -70,11 +93,13 @@ UIImage *HTDot(uint32_t rgb) {
 }
 
 - (void)reload {
-    for (UIView *v in _stack.arrangedSubviews) [v removeFromSuperview];
+    for (UIView *v in _chips) [v removeFromSuperview];
+    [_chips removeAllObjects];
+    [_widths removeAllObjects];
     __weak typeof(self) weakSelf = self;
     if (_showsAll)
-        [_stack addArrangedSubview:[self chip:@"Tất cả" image:nil selected:_selectedID == -1 color:UIColor.systemBlueColor
-                                       action:^{ [weakSelf pick:-1]; }]];
+        [self add:[self chip:@"Tất cả" image:nil selected:_selectedID == -1 color:UIColor.systemBlueColor
+                      action:^{ [weakSelf pick:-1]; }] title:@"Tất cả" image:NO];
     for (HTLabel *l in HTStore.shared.labels) {
         int64_t rowID = l.rowID;
         UIButton *b = [self chip:l.name image:HTDot(l.rgb) selected:_selectedID == rowID color:HTColor(l.rgb)
@@ -89,10 +114,11 @@ UIImage *HTDot(uint32_t rgb) {
             [menu addObject:del];
         }
         b.menu = [UIMenu menuWithTitle:l.name children:menu]; // hiện khi nhấn giữ
-        [_stack addArrangedSubview:b];
+        [self add:b title:l.name image:YES];
     }
-    [_stack addArrangedSubview:[self chip:@"Thêm nhãn" image:[UIImage systemImageNamed:@"plus"] selected:NO color:UIColor.systemBlueColor
-                                   action:^{ [weakSelf edit:nil]; }]];
+    [self add:[self chip:@"Thêm nhãn" image:[UIImage systemImageNamed:@"plus"] selected:NO color:UIColor.systemBlueColor
+                  action:^{ [weakSelf edit:nil]; }] title:@"Thêm nhãn" image:YES];
+    [self layoutChips];
 }
 
 - (void)pick:(int64_t)labelID {

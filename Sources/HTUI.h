@@ -39,7 +39,9 @@ void HTPhotoLoad(NSString *file, CGFloat pixels, void (^done)(UIImage *_Nullable
 
 #pragma mark - Nhãn
 
-/// Hàng nhãn bấm chọn được, cuối hàng là nút thêm. Nhấn giữ một nhãn để sửa hoặc xóa.
+extern const CGFloat HTChipBarHeight;
+
+/// Hai dòng nhãn bấm chọn được, cuối cùng là nút thêm. Nhấn giữ một nhãn để sửa hoặc xóa.
 @interface HTChipBar : UIView
 @property (nonatomic, weak) UIViewController *host;
 @property (nonatomic) BOOL showsAll;       // thêm "Tất cả" (id -1) ở đầu
@@ -74,6 +76,8 @@ NSString *HTOpenChatLog(void);
 @property (nonatomic, strong, nullable) HTThread *thread;
 /// Dòng nhắc hiện ở đầu thẻ.
 @property (nonatomic, copy, nullable) NSString *notice;
+/// Ảnh đại diện lấy từ chat đang mở; dùng luôn nếu thẻ chưa có, nếu không thì chờ người dùng chọn.
+@property (nonatomic, strong, nullable) UIImage *chatAvatar;
 - (void)fillName:(NSString *)name;
 /// Điền các ô còn trống từ nội dung tin nhắn.
 - (void)fillFromMessage:(NSString *)text;

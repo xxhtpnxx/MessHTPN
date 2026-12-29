@@ -21,6 +21,7 @@ static const int64_t HTDefaultLabelID = 0;
 @property (nonatomic, copy) NSString *threadKey;   // "" nếu không đọc được mã đoạn chat
 @property (nonatomic, copy) NSString *threadLink;  // xem HTThread.link
 @property (nonatomic, copy) NSString *threadTitle; // tên chat lúc gắn
+@property (nonatomic, copy) NSString *avatar; // tên file trong thư mục ảnh, "" nếu chưa có
 @property (nonatomic, copy) NSArray<NSString *> *photos; // tên file, theo thứ tự
 @property (nonatomic, strong) NSDate *createdAt;
 @property (nonatomic, strong) NSDate *updatedAt;
@@ -37,6 +38,7 @@ static const int64_t HTDefaultLabelID = 0;
 - (nullable NSArray<HTCustomer *> *)allCustomers:(NSError **)error;
 - (BOOL)save:(HTCustomer *)customer error:(NSError **)error;
 /// Bổ sung link mở chat mà không đổi thứ tự danh sách.
+- (void)setAvatar:(NSString *)file for:(HTCustomer *)customer;
 - (void)setThreadLink:(NSString *)link for:(HTCustomer *)customer;
 - (BOOL)remove:(HTCustomer *)customer error:(NSError **)error;
 

@@ -14,6 +14,9 @@
     NSInteger _loading;           // số lượt nhập ảnh chưa xong
     NSInteger _pasted;            // changeCount của clipboard ở lần dán gần nhất
     HTPhotoPager *_pager;
+    NSLayoutConstraint *_pagerHeight;
+    NSString *_avatar;            // đang sửa, chưa chắc đã lưu
+    UIButton *_avatarButton;
     HTChipBar *_chips;
     UITextField *_name;
     UITextField *_phone;
@@ -21,7 +24,7 @@
     UITextView *_note;
     NSArray<NSArray<UITableViewCell *> *> *_sections;
     UITableViewCell *_copyCell, *_pasteCell, *_deleteCell, *_threadCell, *_unlinkCell;
-    NSArray<UITableViewCell *> *_photoRows, *_infoRows, *_labelRows, *_addressRows, *_noteRows;
+    NSArray<UITableViewCell *> *_photoRows, *_infoRows, *_labelRows, *_addressRows, *_noteRows, *_headRows;
     BOOL _unlink;
 }
 
@@ -31,6 +34,7 @@
         _labelID = [HTStore.shared labelWithID:customer.labelID].rowID;
         _photos = customer.photos;
         _pasted = -1;
+        _avatar = customer.avatar;
         self.title = customer.rowID ? @"Thẻ khách" : @"Khách mới";
         [self buildFields];
     }
@@ -124,19 +128,92 @@
 
 - (NSArray<NSArray<UITableViewCell *> *> *)buildSections {
     if (!_photoRows) {
-        _photoRows = @[[self cellWithView:_pager height:300 inset:0], [self cellWithView:[self photoButtons] height:56 inset:12]];
-        _infoRows = @[[self cellWithView:_name height:48 inset:16], [self cellWithView:[self phoneRow] height:48 inset:16]];
-        _labelRows = @[[self cellWithView:_chips height:56 inset:0]];
+        _headRows = @[[self cellWithView:[self headRow] height:92 inset:16]];
+        _pagerHeight = [_pager.heightAnchor constraintEqualToConstant:_photos.count ? 300 : 120];
+        _pagerHeight.priority = 999;
+        _pagerHeight.active = YES;
+        _photoRows = @[[self cellWithView:_pager height:100 inset:0], [self cellWithView:[self photoButtons] height:56 inset:12]];
+        _infoRows = @[[self cellWithView:[self phoneRow] height:48 inset:16]];
+        _labelRows = @[[self cellWithView:_chips height:HTChipBarHeight inset:0]];
         _addressRows = @[[self cellWithView:_address height:60 inset:16]];
         _noteRows = @[[self cellWithView:_note height:90 inset:16]];
     }
-    NSMutableArray *sections = [@[_photoRows, _labelRows, _infoRows, _addressRows, _noteRows, @[_pasteCell, _copyCell]] mutableCopy];
+    NSMutableArray *sections = [@[_headRows, _labelRows, _infoRows, _noteRows, _addressRows, _photoRows, @[_pasteCell, _copyCell]] mutableCopy];
     if ([self hasThread]) {
         [sections insertObject:@[_threadCell] atIndex:1];
         [sections addObject:@[_unlinkCell]];
     }
     if (_customer.rowID) [sections addObject:@[_deleteCell]];
     return sections;
+}
+
+- (UIView *)headRow {
+    _avatarButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    _avatarButton.clipsToBounds = YES;
+    _avatarButton.layer.cornerRadius = 36;
+    _avatarButton.backgroundColor = UIColor.tertiarySystemFillColor;
+    _avatarButton.tintColor = UIColor.secondaryLabelColor;
+    _avatarButton.accessibilityLabel = @"Ảnh đại diện";
+    [_avatarButton addTarget:self action:@selector(tapAvatar) forControlEvents:UIControlEventTouchUpInside];
+    [NSLayoutConstraint activateConstraints:@[[_avatarButton.widthAnchor constraintEqualToConstant:72], [_avatarButton.heightAnchor constraintEqualToConstant:72]]];
+    _name.font = [UIFont systemFontOfSize:20 weight:UIFontWeightSemibold];
+    [_name.heightAnchor constraintEqualToConstant:44].active = YES;
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[_avatarButton, _name]];
+    row.spacing = 14;
+    row.alignment = UIStackViewAlignmentCenter;
+    [self showAvatar];
+    return row;
+}
+
+- (void)showAvatar {
+    UIImage *none = [UIImage systemImageNamed:@"person.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:28]];
+    _avatarButton.imageView.contentMode = UIViewContentModeCenter;
+    [_avatarButton setImage:none forState:UIControlStateNormal];
+    if (!_avatar.length) return;
+    NSString *file = _avatar;
+    __weak typeof(self) weakSelf = self;
+    HTPhotoLoad(file, 260, ^(UIImage *image) {
+        typeof(self) me = weakSelf;
+        if (!image || !me || ![me->_avatar isEqualToString:file]) return;
+        // Cỡ ảnh theo điểm bằng đúng nút, cắt vuông giữa ảnh.
+        UIImage *fit = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(72, 72)] imageWithActions:^(UIGraphicsImageRendererContext *c) {
+            CGFloat k = MAX(72 / image.size.width, 72 / image.size.height);
+            CGSize s = CGSizeMake(image.size.width * k, image.size.height * k);
+            [image drawInRect:CGRectMake((72 - s.width) / 2, (72 - s.height) / 2, s.width, s.height)];
+        }];
+        [me->_avatarButton setImage:[fit imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal] forState:UIControlStateNormal];
+    });
+}
+
+- (void)setChatAvatar:(UIImage *)chatAvatar {
+    _chatAvatar = chatAvatar;
+    if (chatAvatar && !_avatar.length) [self useChatAvatar];
+}
+
+- (void)useChatAvatar {
+    NSError *error;
+    NSString *file = HTPhotoImport(self.chatAvatar, &error);
+    if (!file) return;
+    _avatar = file;
+    [self showAvatar];
+}
+
+- (void)tapAvatar {
+    [self.view endEditing:YES];
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Ảnh đại diện"
+        message:self.chatAvatar ? nil : @"Muốn lấy ảnh đang dùng trên Messenger, bạn mở chat với khách rồi bấm nút nổi."
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    if (_avatar.length) [a addAction:[UIAlertAction actionWithTitle:@"Xem ảnh" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        HTPhotoViewer *v = [[HTPhotoViewer alloc] initWithPhotos:@[self->_avatar] index:0];
+        v.onDelete = ^(NSString *file) { self->_avatar = @""; [self showAvatar]; };
+        [self presentViewController:v animated:YES completion:nil];
+    }]];
+    if (self.chatAvatar) [a addAction:[UIAlertAction actionWithTitle:@"Lấy lại ảnh từ Messenger" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        [self useChatAvatar];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Đóng" style:UIAlertActionStyleCancel handler:nil]];
+    a.popoverPresentationController.sourceView = _avatarButton;
+    [self presentViewController:a animated:YES completion:nil];
 }
 
 - (UIView *)phoneRow {
@@ -206,6 +283,12 @@
 - (void)setPhotoList:(NSArray<NSString *> *)photos {
     _photos = photos;
     _pager.photos = photos;
+    CGFloat height = photos.count ? 300 : 120;
+    if (_pagerHeight.constant != height) {
+        _pagerHeight.constant = height;
+        [UIView performWithoutAnimation:^{ [self.tableView performBatchUpdates:nil completion:nil]; }];
+        [self.view layoutIfNeeded];
+    }
 }
 
 - (void)viewPhoto:(NSInteger)index {
@@ -382,7 +465,7 @@ static NSString *HTClean(NSString *s) {
 - (BOOL)dirty {
     return ![HTClean(_name.text) isEqualToString:_customer.name] || ![HTClean(_phone.text) isEqualToString:_customer.phone] ||
            ![HTClean(_address.text) isEqualToString:_customer.address] || ![HTClean(_note.text) isEqualToString:_customer.note] ||
-           _labelID != [HTStore.shared labelWithID:_customer.labelID].rowID || ![_photos isEqualToArray:_customer.photos] || _loading > 0 || _unlink;
+           _labelID != [HTStore.shared labelWithID:_customer.labelID].rowID || ![_photos isEqualToArray:_customer.photos] || ![_avatar isEqualToString:_customer.avatar] || _loading > 0 || _unlink;
 }
 
 - (void)cancel {
@@ -423,6 +506,7 @@ static NSString *HTClean(NSString *s) {
     c.note = HTClean(_note.text);
     c.labelID = _labelID;
     c.photos = _photos;
+    c.avatar = _avatar;
     if (!_unlink) {
         c.threadKey = self.thread.key.length ? self.thread.key : _customer.threadKey;
         c.threadLink = self.thread.key.length ? self.thread.link : _customer.threadLink;
@@ -479,8 +563,8 @@ static NSString *HTClean(NSString *s) {
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     NSArray *rows = _sections[section];
     if (section == 0) return self.notice;
-    return rows == _labelRows ? @"Nhãn" : rows == _infoRows ? @"Thông tin" : rows == _addressRows ? @"Địa chỉ" :
-           rows == _noteRows ? @"Ghi chú" : rows.firstObject == _threadCell ? @"Đoạn chat" : nil;
+    return rows == _labelRows ? @"Nhãn" : rows == _infoRows ? @"Số điện thoại" : rows == _photoRows ? @"Ảnh" : rows == _addressRows ? @"Địa chỉ" :
+           rows == _noteRows ? @"Ghi chú, nhu cầu khách" : rows.firstObject == _threadCell ? @"Đoạn chat" : nil;
 }
 
 - (void)textViewDidChange:(UITextView *)textView {
