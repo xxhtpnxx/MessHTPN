@@ -2,8 +2,9 @@
 
 Tweak iOS rootless (arm64, iOS 15 trở lên) giúp quản lý thông tin khách hàng ngay trong app Messenger.
 
-## Có gì ở v0.5
+## Có gì ở v0.6
 
+- Sao lưu và khôi phục trọn bộ khách, nhãn, ảnh bằng một file (mục ⋯)
 - Mở đoạn chat rồi bấm nút nổi: ra đúng thẻ khách đã gắn, hoặc tạo thẻ mới cho chat đó
 - Tự lấy tên và ảnh đại diện từ chat đang mở
 - Công tắc sáng tối; danh sách hiện ngày giờ lưu, SĐT (chạm để gọi) và ghi chú của từng khách, kèm nút **Mở chat**; nhãn xếp 2 dòng
@@ -33,7 +34,9 @@ python3 tests/test_schema.py  # kiểm tra nâng cấp dữ liệu cũ
 ## Dữ liệu
 
 Dữ liệu chỉ lưu trong máy, ở vùng riêng của Messenger, không gửi đi đâu.
-**Xóa app Messenger là mất dữ liệu**, nên hãy xuất CSV thường xuyên. CSV không kèm ảnh, và bản này chưa nhập lại được từ CSV.
+**Xóa app Messenger là mất dữ liệu**, nên hãy sao lưu thường xuyên và cất file ngoài Messenger (Tệp, iCloud Drive…).
+File sao lưu (`.messhtpn`, thực chất là SQLite) không có mật khẩu: ai cầm file cũng đọc được thông tin khách.
+Khôi phục là gộp: thêm khách thiếu, khách trùng giữ bản sửa gần nhất, không xóa khách nào.
 File cơ sở dữ liệu không được mã hóa riêng: Face ID khóa màn hình xem, không chặn được người có quyền root trên máy.
 
 ## Nhận diện đoạn chat

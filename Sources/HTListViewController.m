@@ -1,5 +1,7 @@
 #import "HTUI.h"
+#import "HTBackup.h"
 #import "HTParser.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 static NSString *const kLockOffKey = @"MessHTPN.lockOff";
 
@@ -178,7 +180,7 @@ static NSString *HTWhen(NSDate *date) {
 
 #pragma mark - Danh sách
 
-@interface HTListViewController () <UISearchResultsUpdating>
+@interface HTListViewController () <UISearchResultsUpdating, UIDocumentPickerDelegate>
 @end
 
 @implementation HTListViewController {
@@ -190,6 +192,7 @@ static NSString *HTWhen(NSDate *date) {
     HTChipBar *_chips;
     UILabel *_count;
     UISwitch *_dark;
+    UIButton *_remind;
     UILabel *_empty;
 }
 
@@ -259,9 +262,18 @@ static NSString *HTWhen(NSDate *date) {
     UIImageView *sun = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"sun.max.fill"]];
     UIImageView *moon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"moon.fill"]];
     sun.tintColor = moon.tintColor = UIColor.secondaryLabelColor;
+    UIButtonConfiguration *remind = UIButtonConfiguration.tintedButtonConfiguration;
+    remind.attributedTitle = [[NSAttributedString alloc] initWithString:@"Nên sao lưu"
+                                                             attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold]}];
+    remind.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    remind.contentInsets = NSDirectionalEdgeInsetsMake(5, 10, 5, 10);
+    remind.baseBackgroundColor = remind.baseForegroundColor = UIColor.systemOrangeColor;
+    _remind = [UIButton buttonWithConfiguration:remind primaryAction:nil];
+    [_remind addTarget:self action:@selector(backup) forControlEvents:UIControlEventTouchUpInside];
+    _remind.hidden = YES;
     UIView *space = [UIView new];
     [space setContentHuggingPriority:1 forAxis:UILayoutConstraintAxisHorizontal];
-    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[_count, space, sun, _dark, moon]];
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[_count, _remind, space, sun, _dark, moon]];
     row.spacing = 8;
     row.alignment = UIStackViewAlignmentCenter;
     row.frame = CGRectMake(16, HTChipBarHeight, 288, 36);
@@ -284,6 +296,12 @@ static NSString *HTWhen(NSDate *date) {
 
 - (void)rebuildMenu {
     __weak typeof(self) weakSelf = self;
+    NSDate *last = [HTStore.shared lastBackup];
+    UIAction *backup = [UIAction actionWithTitle:@"Sao lưu" image:[UIImage systemImageNamed:@"externaldrive.badge.plus"]
+                                      identifier:nil handler:^(__kindof UIAction *a) { [weakSelf backup]; }];
+    backup.subtitle = last ? [@"Lần cuối: " stringByAppendingString:HTWhen(last)] : @"Chưa sao lưu lần nào";
+    UIAction *restore = [UIAction actionWithTitle:@"Khôi phục từ file" image:[UIImage systemImageNamed:@"arrow.counterclockwise"]
+                                       identifier:nil handler:^(__kindof UIAction *a) { [weakSelf pickBackup]; }];
     UIAction *csv = [UIAction actionWithTitle:@"Xuất CSV (Excel)" image:[UIImage systemImageNamed:@"square.and.arrow.up"]
                                    identifier:nil handler:^(__kindof UIAction *a) { [weakSelf exportCSV]; }];
     UIAction *lock = [UIAction actionWithTitle:@"Khóa bằng Face ID" image:[UIImage systemImageNamed:@"faceid"]
@@ -294,7 +312,7 @@ static NSString *HTWhen(NSDate *date) {
     lock.state = HTLockEnabled() ? UIMenuElementStateOn : UIMenuElementStateOff;
     UIAction *diag = [UIAction actionWithTitle:@"Copy thông tin chẩn đoán" image:[UIImage systemImageNamed:@"stethoscope"]
                                     identifier:nil handler:^(__kindof UIAction *a) { [weakSelf copyDiagnostics]; }];
-    _moreItem.menu = [UIMenu menuWithChildren:@[csv, lock, diag]];
+    _moreItem.menu = [UIMenu menuWithChildren:@[[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[backup, restore]], csv, lock, diag]];
 }
 
 - (void)copyDiagnostics {
@@ -326,6 +344,7 @@ static NSString *HTWhen(NSDate *date) {
     }]];
     _count.text = _shown.count == _all.count ? [NSString stringWithFormat:@"%lu khách", (unsigned long)_all.count]
                                              : [NSString stringWithFormat:@"%lu / %lu khách", (unsigned long)_shown.count, (unsigned long)_all.count];
+    _remind.hidden = self.onPick || ![HTStore.shared backupIsDue:_all];
     _empty.text = _all.count ? @"Không có khách nào khớp" : @"Chưa có khách nào.\nBấm + để thêm khách đầu tiên.";
     self.tableView.backgroundView = _shown.count ? nil : _empty;
     [self.tableView reloadData];
@@ -344,6 +363,84 @@ static NSString *HTWhen(NSDate *date) {
         [edit fillFromMessage:text];
     }
     [self.navigationController pushViewController:edit animated:YES];
+}
+
+#pragma mark - Sao lưu, khôi phục
+
+/// Hộp chờ, chặn thao tác khác. Gọi block trả về để đóng rồi làm tiếp.
+- (void (^)(void (^)(void)))busy:(NSString *)title {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:title message:@"Đừng thoát Messenger lúc này."
+                                                       preferredStyle:UIAlertControllerStyleAlert];
+    __block BOOL shown = NO;
+    __block void (^waiting)(void) = nil;
+    void (^close)(void (^)(void)) = ^(void (^then)(void)) { [a dismissViewControllerAnimated:YES completion:then]; };
+    [self presentViewController:a animated:YES completion:^{
+        shown = YES;
+        if (waiting) close(waiting); // việc xong trước khi hộp hiện hẳn
+        waiting = nil;
+    }];
+    return ^(void (^then)(void)) {
+        if (shown) close(then);
+        else waiting = then;
+    };
+}
+
+- (void)backup {
+    void (^finish)(void (^)(void)) = [self busy:@"Đang sao lưu…"];
+    NSDate *started = [NSDate date];
+    [HTStore.shared makeBackup:^(NSURL *file, NSError *error) {
+        finish(^{
+            if (!file) { HTShowError(self, @"Không sao lưu được", error); return; }
+            UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[file] applicationActivities:nil];
+            share.popoverPresentationController.barButtonItem = self->_moreItem;
+            share.completionWithItemsHandler = ^(UIActivityType type, BOOL done, NSArray *items, NSError *e) {
+                if (done) {
+                    [HTStore.shared markBackedUp:started];
+                    [self rebuildMenu];
+                    [self refresh];
+                }
+                if (done || !type) [NSFileManager.defaultManager removeItemAtURL:file error:nil];
+            };
+            [self presentViewController:share animated:YES completion:nil];
+        });
+    }];
+}
+
+- (void)pickBackup {
+    // Đuôi .messhtpn không đăng ký với iOS nên cho chọn mọi file, rồi tự kiểm tra bên trong.
+    UIDocumentPickerViewController *p = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:YES];
+    p.delegate = self;
+    [self presentViewController:p animated:YES completion:nil];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *file = urls.firstObject;
+    if (!file) return;
+    void (^finish)(void (^)(void)) = [self busy:@"Đang kiểm tra file…"];
+    [HTStore.shared inspectBackup:file done:^(HTBackupInfo *info, NSError *error) {
+        finish(^{
+            if (!info) { HTShowError(self, @"Không khôi phục được", error); return; }
+            NSString *msg = [NSString stringWithFormat:@"File sao lưu %@, có %ld khách và %ld ảnh.\n\nKhách còn thiếu sẽ được thêm lại. Khách trùng thì giữ bản sửa gần nhất. Không khách nào đang có bị xóa.",
+                             HTWhen(info.date), (long)info.customers, (long)info.photos];
+            UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Khôi phục từ file này?" message:msg preferredStyle:UIAlertControllerStyleAlert];
+            [a addAction:[UIAlertAction actionWithTitle:@"Hủy" style:UIAlertActionStyleCancel handler:nil]];
+            [a addAction:[UIAlertAction actionWithTitle:@"Khôi phục" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { [self restore:file]; }]];
+            [self presentViewController:a animated:YES completion:nil];
+        });
+    }];
+}
+
+- (void)restore:(NSURL *)file {
+    void (^finish)(void (^)(void)) = [self busy:@"Đang khôi phục…"];
+    [HTStore.shared restoreBackup:file done:^(NSInteger added, NSInteger updated, NSError *error) {
+        finish(^{
+            [self->_chips reload];
+            [self reload];
+            if (error) HTShowError(self, @"Không khôi phục được", error);
+            else HTShowError(self, added + updated ? [NSString stringWithFormat:@"Đã khôi phục: thêm %ld khách, cập nhật %ld khách.", (long)added, (long)updated]
+                                                   : @"Máy đã có đủ mọi khách trong file này, không cần thêm gì.", nil);
+        });
+    }];
 }
 
 - (void)exportCSV {

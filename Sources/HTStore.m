@@ -78,6 +78,14 @@ static NSString *HTColumn(sqlite3_stmt *st, int i) {
     return NO;
 }
 
+- (sqlite3 *)handle { return _db; }
+
+- (void)reloadAfterRestore {
+    _labels = nil;
+    _revision++;
+    [self removeOrphanPhotos];
+}
+
 - (BOOL)exec:(const char *)sql { return sqlite3_exec(_db, sql, NULL, NULL, NULL) == SQLITE_OK; }
 
 - (BOOL)rollback:(NSError **)error {
