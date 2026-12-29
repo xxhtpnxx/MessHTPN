@@ -8,7 +8,7 @@
 - (instancetype)init {
     if ((self = [super init])) {
         _name = @""; _phone = @""; _address = @""; _note = @"";
-        _threadKey = @""; _threadTitle = @"";
+        _threadKey = @""; _threadTitle = @""; _threadLink = @"";
         _photos = @[];
         _labelID = HTDefaultLabelID;
         _createdAt = [NSDate date];
@@ -18,7 +18,7 @@
 }
 @end
 
-// tests/test_schema.py đọc trực tiếp hai chuỗi SQL này.
+// tests/test_schema.py đọc trực tiếp các chuỗi SQL này.
 static const char *const kSchemaV1 =
     "CREATE TABLE IF NOT EXISTS customers ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -33,6 +33,9 @@ static const char *const kSchemaV2 =
     "CREATE TABLE photos (file TEXT PRIMARY KEY, customer INTEGER NOT NULL, position INTEGER NOT NULL);"
     "CREATE INDEX photos_customer ON photos(customer);"
     "PRAGMA user_version = 2;";
+static const char *const kSchemaV3 =
+    "ALTER TABLE customers ADD COLUMN thread_link TEXT NOT NULL DEFAULT '';"
+    "PRAGMA user_version = 3;";
 
 static void HTBind(sqlite3_stmt *st, int i, NSString *s) {
     sqlite3_bind_text(st, i, (s ?: @"").UTF8String, -1, SQLITE_TRANSIENT);
@@ -104,8 +107,10 @@ static NSString *HTColumn(sqlite3_stmt *st, int i) {
     int version = sqlite3_step(st) == SQLITE_ROW ? sqlite3_column_int(st, 0) : -1;
     sqlite3_finalize(st);
     if (version < 0) return NO;
-    if (version >= 2) return YES;
-    return [self exec:"BEGIN IMMEDIATE"] && [self exec:kSchemaV1] && [self exec:kSchemaV2] && [self exec:"COMMIT"];
+    if (version >= 3) return YES;
+    if (![self exec:"BEGIN IMMEDIATE"]) return NO;
+    if (version < 2 && !([self exec:kSchemaV1] && [self exec:kSchemaV2])) return NO;
+    return [self exec:kSchemaV3] && [self exec:"COMMIT"];
 }
 
 /// Ảnh đã chọn nhưng không lưu (bấm Hủy, app bị tắt) được dọn ở lần mở sau.
@@ -142,7 +147,7 @@ static NSString *HTColumn(sqlite3_stmt *st, int i) {
     sqlite3_finalize(st);
     if (rc != SQLITE_DONE) return nil;
 
-    if (sqlite3_prepare_v2(_db, "SELECT id,name,phone,address,note,label,created,updated,thread_key,thread_title "
+    if (sqlite3_prepare_v2(_db, "SELECT id,name,phone,address,note,label,created,updated,thread_key,thread_title,thread_link "
                                 "FROM customers ORDER BY updated DESC", -1, &st, NULL) != SQLITE_OK) {
         [self fail:error];
         return nil;
@@ -160,6 +165,7 @@ static NSString *HTColumn(sqlite3_stmt *st, int i) {
         c.updatedAt = [NSDate dateWithTimeIntervalSince1970:sqlite3_column_double(st, 7)];
         c.threadKey = HTColumn(st, 8);
         c.threadTitle = HTColumn(st, 9);
+        c.threadLink = HTColumn(st, 10);
         c.photos = photos[@(c.rowID)] ?: @[];
         [out addObject:c];
     }
@@ -210,19 +216,19 @@ static NSString *HTColumn(sqlite3_stmt *st, int i) {
     NSNumber *updated = @((double)now.timeIntervalSince1970);
     BOOL insert = c.rowID == 0;
     BOOL ok = insert
-        ? [self run:"INSERT INTO customers(name,phone,address,note,label,thread_key,thread_title,updated,created) "
-                    "VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)"
+        ? [self run:"INSERT INTO customers(name,phone,address,note,label,thread_key,thread_title,updated,created,thread_link) "
+                    "VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)"
                args:@[c.name, c.phone, c.address, c.note, @(c.labelID), c.threadKey, c.threadTitle, updated,
-                      @((double)c.createdAt.timeIntervalSince1970)]]
-        : [self run:"UPDATE customers SET name=?1,phone=?2,address=?3,note=?4,label=?5,thread_key=?6,thread_title=?7,updated=?8 "
+                      @((double)c.createdAt.timeIntervalSince1970), c.threadLink]]
+        : [self run:"UPDATE customers SET name=?1,phone=?2,address=?3,note=?4,label=?5,thread_key=?6,thread_title=?7,updated=?8,thread_link=?10 "
                     "WHERE id=?9"
-               args:@[c.name, c.phone, c.address, c.note, @(c.labelID), c.threadKey, c.threadTitle, updated, @(c.rowID)]];
+               args:@[c.name, c.phone, c.address, c.note, @(c.labelID), c.threadKey, c.threadTitle, updated, @(c.rowID), c.threadLink]];
     if (!ok) return [self rollback:error];
     int64_t rowID = insert ? sqlite3_last_insert_rowid(_db) : c.rowID;
 
     // Mỗi đoạn chat chỉ gắn với một khách.
     if (c.threadKey.length &&
-        ![self run:"UPDATE customers SET thread_key='',thread_title='' WHERE thread_key=?1 AND id<>?2"
+        ![self run:"UPDATE customers SET thread_key='',thread_title='',thread_link='' WHERE thread_key=?1 AND id<>?2"
               args:@[c.threadKey, @(rowID)]]) return [self rollback:error];
 
     NSArray *old = [self photosOf:rowID];

@@ -1,6 +1,6 @@
 // Nhận diện đoạn chat đang mở mà không hook Messenger.
 //
-// Màn hình chat là MSGThreadViewController, giữ một MSGModel tên threadQueryKey. Messenger đổi tên trường
+// Màn hình chat là MSGThreadViewController, giữ một MSGModel tên _threadViewContext. Messenger đổi tên trường
 // theo phiên bản nên ở đây dò theo tên lúc chạy, và mọi thứ không chắc chắn thì trả về rỗng.
 #import "HTThread.h"
 #import "HTUI.h"
@@ -185,22 +185,45 @@ static UIViewController *HTChatController(UIWindowScene *scene) {
 
 @implementation HTThread
 
+/// Messenger 590: MSGThreadViewController._threadViewContext có sẵn threadKey, threadFbId, threadType.
+static id HTContextOf(UIViewController *vc) {
+    __block id found = nil;
+    HTEachObjectIvar(vc, ^(NSString *name, NSString *type, Ivar iv) {
+        if (found || ![name isEqualToString:@"_threadViewContext"]) return;
+        id value = object_getIvar(vc, iv);
+        if (HTIsModel(value)) found = value;
+    });
+    return found;
+}
+
+static NSString *HTPositiveID(id value) {
+    return [value isKindOfClass:NSNumber.class] && [value longLongValue] > 99999 ? [value stringValue] : nil;
+}
+
 + (instancetype)currentInScene:(UIWindowScene *)scene {
-    static __weak UIViewController *lastVC;
-    static NSString *lastKey;
     UIViewController *vc = HTChatController(scene);
     if (!vc) return nil;
-    if (vc != lastVC || !lastKey) {
-        __block NSString *key = nil;
-        HTEachObjectIvar(vc, ^(NSString *name, NSString *type, Ivar iv) {
-            if (!key && HTMatch(name, @"thread(Query)?(Key|Id|PK|Identifier)$") && !HTMatch(name, kNotKey))
-                key = HTKeyFrom(object_getIvar(vc, iv), 3);
-        });
-        lastVC = vc;
-        lastKey = key;
-    }
     HTThread *t = [HTThread new];
-    t.key = lastKey ?: @"";
+    t.link = @"";
+    id context = HTContextOf(vc);
+    NSString *key = context ? HTPositiveID(HTGet(context, @"threadKey")) : nil;
+    if (key) {
+        NSMutableOrderedSet *ids = [NSMutableOrderedSet orderedSetWithObject:key];
+        NSString *fbid = HTPositiveID(HTGet(context, @"threadFbId"));
+        if (fbid) [ids addObject:fbid];
+        id type = HTGet(context, @"threadType");
+        t.link = [NSString stringWithFormat:@"%lld:%@", [type isKindOfClass:NSNumber.class] ? [type longLongValue] : 0,
+                  [ids.array componentsJoinedByString:@","]];
+    } else {
+        // Phiên bản khác: dò theo tên trường.
+        __block NSString *guess = nil;
+        HTEachObjectIvar(vc, ^(NSString *name, NSString *type, Ivar iv) {
+            if (!guess && HTMatch(name, @"thread(Query)?(Key|Id|PK|Identifier)$") && !HTMatch(name, kNotKey))
+                guess = HTKeyFrom(object_getIvar(vc, iv), 3);
+        });
+        key = guess;
+    }
+    t.key = key ?: @"";
     t.title = HTTitleFrom(vc) ?: @"";
     return t.key.length || t.title.length ? t : nil;
 }
@@ -212,6 +235,11 @@ static UIViewController *HTChatController(UIWindowScene *scene) {
     for (UIViewController *vc in HTVisibleControllers(scene)) [s appendFormat:@"- %@\n", NSStringFromClass(vc.class)];
     HTThread *t = [self currentInScene:scene];
     [s appendFormat:@"\nMã chat: %@\nTên chat: %@\n", t.key.length ? @"đọc được" : @"KHÔNG", t.title.length ? @"đọc được" : @"KHÔNG"];
+    if (t.link.length) {
+        NSArray *parts = [t.link componentsSeparatedByString:@":"];
+        [s appendFormat:@"Loại chat: %@, threadFbId %@\n", parts[0], [parts[1] containsString:@","] ? @"khác threadKey" : @"trùng threadKey hoặc trống"];
+    }
+    [s appendFormat:@"Lần mở chat gần nhất: %@\n", HTOpenChatLog()];
     UIViewController *vc = HTChatController(scene);
     if (!vc) return s;
     [s appendFormat:@"\n%@:\n", NSStringFromClass(vc.class)];

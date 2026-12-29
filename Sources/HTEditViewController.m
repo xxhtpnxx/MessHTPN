@@ -425,6 +425,7 @@ static NSString *HTClean(NSString *s) {
     c.photos = _photos;
     if (!_unlink) {
         c.threadKey = self.thread.key.length ? self.thread.key : _customer.threadKey;
+        c.threadLink = self.thread.key.length ? self.thread.link : _customer.threadLink;
         c.threadTitle = self.thread.title.length ? self.thread.title : _customer.threadTitle;
     }
     NSError *error;

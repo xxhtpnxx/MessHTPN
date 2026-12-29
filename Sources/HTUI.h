@@ -58,6 +58,8 @@ void HTPhotoLoad(NSString *file, CGFloat pixels, void (^done)(UIImage *_Nullable
 
 /// Đóng màn hình khách hàng rồi mở cuộc trò chuyện đã gắn với khách.
 void HTOpenChat(HTCustomer *customer, UIViewController *from);
+/// Kết quả từng kiểu link ở lần mở gần nhất, không chứa mã chat.
+NSString *HTOpenChatLog(void);
 
 #pragma mark - Màn hình
 

@@ -157,6 +157,18 @@ static NSArray<HTCustomer *> *HTPossibleMatches(HTThread *t, NSArray<HTCustomer 
         return;
     }
 
+    // Thẻ gắn từ bản cũ chỉ có tên chat: mở luôn và nhắc Lưu để bổ sung mã.
+    NSMutableArray<HTCustomer *> *byName = [NSMutableArray array];
+    BOOL keyTaken = NO;
+    for (HTCustomer *c in all) {
+        if (thread.key.length && [c.threadKey isEqualToString:thread.key]) keyTaken = YES;
+        if (thread.title.length && c.threadTitle.length && HTSameTitle(c.threadTitle, thread.title)) [byName addObject:c];
+    }
+    if (!keyTaken && byName.count == 1 && !byName[0].threadKey.length) {
+        [self attach:byName[0] to:thread];
+        return;
+    }
+
     NSString *title = thread.title.length ? thread.title : @"Đoạn chat này";
     UIAlertController *a = [UIAlertController alertControllerWithTitle:title message:@"Chat này chưa gắn với khách nào."
                                                        preferredStyle:UIAlertControllerStyleActionSheet];

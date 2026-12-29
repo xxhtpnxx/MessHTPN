@@ -19,6 +19,7 @@ static const int64_t HTDefaultLabelID = 0;
 @property (nonatomic, copy) NSString *note;
 @property (nonatomic) int64_t labelID;
 @property (nonatomic, copy) NSString *threadKey;   // "" nếu không đọc được mã đoạn chat
+@property (nonatomic, copy) NSString *threadLink;  // xem HTThread.link
 @property (nonatomic, copy) NSString *threadTitle; // tên chat lúc gắn
 @property (nonatomic, copy) NSArray<NSString *> *photos; // tên file, theo thứ tự
 @property (nonatomic, strong) NSDate *createdAt;

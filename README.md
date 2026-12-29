@@ -36,6 +36,6 @@ File cơ sở dữ liệu không được mã hóa riêng: Face ID khóa màn h�
 
 ## Nhận diện đoạn chat
 
-Tweak không hook Messenger mà tìm `MSGThreadViewController` trên màn hình rồi đọc `threadQueryKey`. Tên các lớp này
+Tweak không hook Messenger mà tìm `MSGThreadViewController` trên màn hình rồi đọc `_threadViewContext` (đã kiểm tra cấu trúc trên Messenger 590). Tên các lớp này
 lấy từ mã nguồn mở [SNMessenger](https://github.com/NguyenASang/SNMessenger). Nếu bản Messenger mới làm hỏng phần này,
 mở một đoạn chat, bấm nút nổi, vào danh sách khách, chọn **⋯ → Copy thông tin chẩn đoán** rồi gửi lại.

@@ -4,7 +4,7 @@ src = (pathlib.Path(__file__).parent.parent / "Sources/HTStore.m").read_text()
 def sql(name):
     body = re.search(name + r" =\n(.*?\");\n", src, re.S).group(1)
     return "".join(re.findall(r'"(.*)"', body))
-v1, v2 = sql("kSchemaV1"), sql("kSchemaV2")
+v1, v2, v3 = sql("kSchemaV1"), sql("kSchemaV2"), sql("kSchemaV3")
 for old in (True, False):
     db = sqlite3.connect(":memory:")
     if old:
@@ -15,6 +15,17 @@ for old in (True, False):
     assert db.execute("SELECT count(*) FROM labels").fetchone()[0] == 5
     if old:
         assert db.execute("SELECT c.name,l.name,thread_key FROM customers c JOIN labels l ON l.id=c.label").fetchall() == [("Lan", "Đã chốt", "")]
+    db.execute("UPDATE customers SET thread_title='Lan'")
+    db.executescript(v3)  # máy đang ở v0.2/v0.3 chỉ chạy bước này
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+    if old:
+        assert db.execute("SELECT name,thread_title,thread_link FROM customers").fetchall() == [("Lan", "Lan", "")]
+    # Hai câu lệnh lưu khách phải khớp với bảng mới.
+    ins, upd = (re.search(r'"(' + k + r' customers[^;]*?)"\s*\n\s*"(.*?)"', src).groups() for k in ("INSERT INTO", "UPDATE"))
+    db.execute("".join(ins), ("A", "1", "ad", "n", 0, "k", "t", 5.0, 4.0, "1:9"))
+    rid = db.execute("SELECT last_insert_rowid()").fetchone()[0]
+    db.execute("".join(upd), ("B", "2", "ad", "n", 1, "k2", "t2", 6.0, rid, "2:8"))
+    assert db.execute("SELECT name,thread_key,thread_title,updated,created,thread_link FROM customers WHERE id=?", (rid,)).fetchone() == ("B", "k2", "t2", 6.0, 4.0, "2:8")
     db.execute("INSERT INTO labels(name,rgb) VALUES('Khách sỉ',1)")
     assert db.execute("SELECT max(id) FROM labels").fetchone()[0] == 5
 print("OK")

@@ -5,6 +5,8 @@ NS_ASSUME_NONNULL_BEGIN
 /// Đoạn chat đang mở trong Messenger.
 @interface HTThread : NSObject
 @property (nonatomic, copy) NSString *key;   // "" nếu không đọc được
+/// Để dựng link mở lại chat: "loại:mã1,mã2". "" nếu không đọc được.
+@property (nonatomic, copy) NSString *link;
 @property (nonatomic, copy) NSString *title; // "" nếu không đọc được
 /// nil nếu không ở trong đoạn chat nào.
 + (nullable instancetype)currentInScene:(nullable UIWindowScene *)scene;
