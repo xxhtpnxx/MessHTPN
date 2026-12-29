@@ -3,6 +3,7 @@
 // Màn hình chat là MSGThreadViewController, giữ một MSGModel tên _threadViewContext. Messenger đổi tên trường
 // theo phiên bản nên ở đây dò theo tên lúc chạy, và mọi thứ không chắc chắn thì trả về rỗng.
 #import "HTThread.h"
+#import "HTHistory.h"
 #import "HTPhoneScan.h"
 #import "HTUI.h"
 #import <mach/mach.h>
@@ -293,13 +294,18 @@ static NSString *HTPositiveID(id value) {
 }
 
 /// Mã tài khoản của người bên kia trong chat 1-1, nil nếu không chắc chắn đúng một người.
-static NSString *HTOtherUser(UIViewController *vc, id context) {
+static NSString *HTMyID(UIViewController *vc) {
     __block NSString *me = nil;
     HTEachObjectIvar(vc, ^(NSString *name, NSString *type, Ivar iv) {
         if (me || ![name isEqualToString:@"_actorId"]) return;
         id value = object_getIvar(vc, iv);
         if ([value isKindOfClass:NSString.class]) me = [value copy];
     });
+    return me;
+}
+
+static NSString *HTOtherUser(UIViewController *vc, id context) {
+    NSString *me = HTMyID(vc);
     id people = HTGet(context, @"participants");
     if (!me.length || ![people isKindOfClass:NSArray.class] || [people count] > 2) return nil;
     NSMutableSet *others = [NSMutableSet set];
@@ -312,6 +318,15 @@ static NSString *HTOtherUser(UIViewController *vc, id context) {
             break;
         }
     return others.count == 1 ? others.anyObject : nil;
+}
+
+// Loại 2 và 16 là nhóm (thường và mã hóa).
+- (BOOL)isGroup { return [self.link hasPrefix:@"2:"] || [self.link hasPrefix:@"16:"]; }
+
+- (NSArray<NSString *> *)ids {
+    NSArray *parts = [self.link componentsSeparatedByString:@":"];
+    if (parts.count == 2 && [parts[1] length]) return [parts[1] componentsSeparatedByString:@","];
+    return self.key.length ? @[self.key] : @[];
 }
 
 - (void)loadAvatarInScene:(UIWindowScene *)scene {
@@ -340,6 +355,7 @@ static NSString *HTOtherUser(UIViewController *vc, id context) {
     if (!vc) return nil;
     HTThread *t = [HTThread new];
     t.link = @"";
+    t.myID = HTMyID(vc);
     id context = HTContextOf(vc);
     NSString *key = context ? HTPositiveID(HTGet(context, @"threadKey")) : nil;
     if (key) {
@@ -382,6 +398,7 @@ static NSString *HTOtherUser(UIViewController *vc, id context) {
         [s appendFormat:@"Ảnh đại diện: %@\n", t.avatar ? [NSString stringWithFormat:@"%.0f px", t.avatar.size.width * t.avatar.scale] : @"KHÔNG"];
     }
     if (t) [s appendString:[HTPhoneScan diagnosticsInScene:scene]];
+    [s appendFormat:@"Kho tin nhắn: %@\n", [HTHistory log]];
     [s appendFormat:@"App delegate: %@\nScene delegate: %@\n", NSStringFromClass([(id)UIApplication.sharedApplication.delegate class]),
         NSStringFromClass([(id)scene.delegate class])];
     UIScrollView *list = [self inboxListInScene:scene];
