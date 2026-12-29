@@ -20,6 +20,11 @@ static NSString *const kChatKey = @"MessHTPN.posChat";
 @end
 
 @implementation HTNavigationController
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    HTApplyLook(self); // cũng tránh màu chung mà app chủ đặt cho mọi thanh tiêu đề
+}
+
 - (void)viewDidDisappear:(BOOL)animated {
     [super viewDidDisappear:animated];
     if (self.beingDismissed && self.onClose) self.onClose();
@@ -312,7 +317,7 @@ static NSArray<HTCustomer *> *HTPossibleMatches(HTThread *t, NSArray<HTCustomer 
     if (!_cover) {
         _cover = [[UIView alloc] initWithFrame:w.bounds];
         _cover.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        _cover.backgroundColor = UIColor.systemBackgroundColor;
+        _cover.backgroundColor = HTBackground(NO);
         _cover.accessibilityViewIsModal = YES;
         UIButton *unlock = [UIButton buttonWithType:UIButtonTypeSystem];
         UIButtonConfiguration *cfg = UIButtonConfiguration.tintedButtonConfiguration;
