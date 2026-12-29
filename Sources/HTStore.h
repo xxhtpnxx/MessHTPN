@@ -40,6 +40,8 @@ static const int64_t HTDefaultLabelID = 0;
 /// Bổ sung link mở chat mà không đổi thứ tự danh sách.
 - (void)setAvatar:(NSString *)file for:(HTCustomer *)customer;
 - (void)setThreadLink:(NSString *)link for:(HTCustomer *)customer;
+/// Đổi nhãn; updated là ngày sửa sẽ ghi vào thẻ.
+- (BOOL)setLabel:(int64_t)label updated:(NSDate *)updated for:(HTCustomer *)customer;
 - (void)setPhone:(NSString *)phone for:(HTCustomer *)customer;
 - (BOOL)remove:(HTCustomer *)customer error:(NSError **)error;
 
