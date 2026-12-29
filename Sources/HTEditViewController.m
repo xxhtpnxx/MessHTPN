@@ -191,7 +191,7 @@ static NSString *HTClean(NSString *s) {
         UIImage *fit = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(72, 72)] imageWithActions:^(UIGraphicsImageRendererContext *c) {
             CGFloat k = MAX(72 / image.size.width, 72 / image.size.height);
             CGSize s = CGSizeMake(image.size.width * k, image.size.height * k);
-            [image drawInRect:CGRectMake((72 - s.width) / 2, (72 - s.height) / 2, s.width, s.height)];
+            [HTWithoutDot(image, HTIsGroupLink(me->_customer.threadLink)) drawInRect:CGRectMake((72 - s.width) / 2, (72 - s.height) / 2, s.width, s.height)];
         }];
         [me->_avatarButton setImage:[fit imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal] forState:UIControlStateNormal];
     });

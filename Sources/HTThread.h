@@ -3,6 +3,11 @@
 NS_ASSUME_NONNULL_BEGIN
 
 /// Đoạn chat đang mở trong Messenger.
+/// Bỏ chấm xanh "đang hoạt động" dính ở góc ảnh đại diện; ảnh không có chấm thì trả về nguyên vẹn. pair: ảnh ghép của nhóm.
+UIImage *_Nullable HTWithoutDot(UIImage *_Nullable image, BOOL pair);
+/// Link này là của nhóm chat.
+BOOL HTIsGroupLink(NSString *link);
+
 @interface HTThread : NSObject
 @property (nonatomic, copy) NSString *key;   // "" nếu không đọc được
 /// Để dựng link mở lại chat: "loại:mã1,mã2". "" nếu không đọc được.

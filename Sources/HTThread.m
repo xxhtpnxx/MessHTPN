@@ -212,6 +212,51 @@ static UIImage *HTPhotoInside(UIView *view, int depth) {
     return nil;
 }
 
+BOOL HTIsGroupLink(NSString *link) { return [link hasPrefix:@"2:"] || [link hasPrefix:@"16:"]; }
+
+UIImage *HTWithoutDot(UIImage *image, BOOL pair) {
+    enum { N = 96, FROM = 59 };
+    if (!image || image.size.width <= 0 || fabs(image.size.width / image.size.height - 1) > 0.05) return image;
+    static unsigned char px[N * N * 4]; // chỉ gọi trên main thread
+    memset(px, 0, sizeof px);
+    CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(px, N, N, 8, N * 4, rgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(rgb);
+    if (!ctx) return image;
+    CGContextTranslateCTM(ctx, 0, N);
+    CGContextScaleCTM(ctx, 1, -1);
+    UIGraphicsPushContext(ctx);
+    [image drawInRect:CGRectMake(0, 0, N, N)];
+    UIGraphicsPopContext();
+    CGContextRelease(ctx);
+    // Đếm điểm đúng màu xanh của Messenger (49,162,76) ở góc dưới bên phải. Đo trên ảnh thật: có chấm khoảng 190, không có thì 0.
+    int hits = 0;
+    for (int y = FROM; y < N; y++)
+        for (int x = FROM; x < N; x++) {
+            const unsigned char *p = px + (y * N + x) * 4;
+            hits += abs(p[0] - 49) <= 34 && abs(p[1] - 162) <= 34 && abs(p[2] - 76) <= 40;
+        }
+    if (hits < 60) return image;
+    CGSize s = image.size;
+    CGRect all = CGRectMake(0, 0, s.width, s.height);
+    CGFloat c = 0.87 * s.width, r = 0.235 * s.width;
+    UIGraphicsImageRendererFormat *f = [UIGraphicsImageRendererFormat preferredFormat];
+    f.scale = image.scale;
+    return [[[UIGraphicsImageRenderer alloc] initWithSize:s format:f] imageWithActions:^(UIGraphicsImageRendererContext *g) {
+        [image drawInRect:all];
+        [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(c - r, c - r, 2 * r, 2 * r)] addClip];
+        if (pair) { // giữa hai ảnh ghép là khoảng trắng
+            [UIColor.whiteColor setFill];
+            UIRectFill(all);
+            return;
+        }
+        // Lấp bằng góc dưới bên trái lật ngang.
+        CGContextTranslateCTM(g.CGContext, s.width, 0);
+        CGContextScaleCTM(g.CGContext, -1, 1);
+        [image drawInRect:all];
+    }];
+}
+
 static UIImage *HTAvatarFrom(UIViewController *vc) {
     UIWindow *w = vc.view.window;
     UIView *root = vc.navigationController.view ?: vc.view;
@@ -321,7 +366,7 @@ static NSString *HTOtherUser(UIViewController *vc, id context) {
 }
 
 // Loại 2 và 16 là nhóm (thường và mã hóa).
-- (BOOL)isGroup { return [self.link hasPrefix:@"2:"] || [self.link hasPrefix:@"16:"]; }
+- (BOOL)isGroup { return HTIsGroupLink(self.link); }
 
 - (NSArray<NSString *> *)ids {
     NSArray *parts = [self.link componentsSeparatedByString:@":"];
@@ -331,7 +376,7 @@ static NSString *HTOtherUser(UIViewController *vc, id context) {
 
 - (void)loadAvatarInScene:(UIWindowScene *)scene {
     UIViewController *vc = HTChatController(scene);
-    self.avatar = vc ? HTAvatarFrom(vc) : nil;
+    self.avatar = vc ? HTWithoutDot(HTAvatarFrom(vc), self.isGroup) : nil;
 }
 
 + (UIViewController *)chatControllerInScene:(UIWindowScene *)scene { return HTChatController(scene); }
