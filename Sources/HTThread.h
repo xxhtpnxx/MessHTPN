@@ -10,6 +10,10 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy) NSString *title; // "" nếu không đọc được
 /// nil nếu không ở trong đoạn chat nào.
 + (nullable instancetype)currentInScene:(nullable UIWindowScene *)scene;
+/// Danh sách chat trong hộp thư (UITableView hoặc UICollectionView), nil nếu không thấy.
++ (nullable UIScrollView *)inboxListInScene:(nullable UIWindowScene *)scene;
+/// Màn hình chat đang mở.
++ (nullable UIViewController *)chatControllerInScene:(nullable UIWindowScene *)scene;
 /// Cấu trúc màn hình hiện tại để sửa lỗi. Không chứa tên, mã chat hay tin nhắn.
 + (NSString *)diagnosticsInScene:(nullable UIWindowScene *)scene;
 @end

@@ -223,10 +223,11 @@ static NSArray<HTCustomer *> *HTPossibleMatches(HTThread *t, NSArray<HTCustomer 
 - (void)refreshButton {
     if (self.presentedViewController || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
     HTThread *t = [HTThread currentInScene:self.view.window.windowScene];
-    NSString *state = [NSString stringWithFormat:@"%lu|%@|%@", (unsigned long)HTStore.shared.revision, t.key ?: @"-", t.title ?: @"-"];
+    NSString *state = [NSString stringWithFormat:@"%lu|%@|%@|%@", (unsigned long)HTStore.shared.revision, t.key ?: @"-", t.title ?: @"-", t.link ?: @"-"];
     if ([state isEqualToString:_buttonState]) return;
     _buttonState = state;
     HTCustomer *c = t ? HTExactMatch(t, [HTStore.shared allCustomers:nil] ?: @[]) : nil;
+    if (c && t.link.length && ![t.link isEqualToString:c.threadLink]) [HTStore.shared setThreadLink:t.link for:c];
     UIButtonConfiguration *cfg = _button.configuration;
     cfg.image = [UIImage systemImageNamed:c ? @"person.crop.circle.badge.checkmark" : t ? @"person.crop.circle.badge.plus" : @"person.text.rectangle"];
     cfg.baseBackgroundColor = c ? HTColor([HTStore.shared labelWithID:c.labelID].rgb) : UIColor.systemBlueColor;

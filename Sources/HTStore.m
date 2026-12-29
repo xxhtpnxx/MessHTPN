@@ -245,6 +245,13 @@ static NSString *HTColumn(sqlite3_stmt *st, int i) {
     return YES;
 }
 
+- (void)setThreadLink:(NSString *)link for:(HTCustomer *)c {
+    if ([self open:nil] && [self run:"UPDATE customers SET thread_link=?1 WHERE id=?2" args:@[link, @(c.rowID)]]) {
+        c.threadLink = link;
+        _revision++;
+    }
+}
+
 - (BOOL)remove:(HTCustomer *)c error:(NSError **)error {
     if (![self open:error]) return NO;
     if (![self exec:"BEGIN IMMEDIATE"]) return [self fail:error];

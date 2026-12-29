@@ -73,7 +73,7 @@ void HTSetLockEnabled(BOOL enabled) { [NSUserDefaults.standardUserDefaults setBo
 - (void)chat { if (self.onChat) self.onChat(); }
 
 - (void)show:(HTCustomer *)c {
-    _chat.hidden = !c.threadKey.length || !self.onChat;
+    _chat.hidden = !(c.threadKey.length || c.threadTitle.length) || !self.onChat;
     _name.text = c.name.length ? c.name : c.phone;
     NSMutableArray *sub = [NSMutableArray array];
     if (c.name.length && c.phone.length) [sub addObject:c.phone];

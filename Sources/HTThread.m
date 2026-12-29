@@ -200,6 +200,44 @@ static NSString *HTPositiveID(id value) {
     return [value isKindOfClass:NSNumber.class] && [value longLongValue] > 99999 ? [value stringValue] : nil;
 }
 
+/// Mã tài khoản của người bên kia trong chat 1-1, nil nếu không chắc chắn đúng một người.
+static NSString *HTOtherUser(UIViewController *vc, id context) {
+    __block NSString *me = nil;
+    HTEachObjectIvar(vc, ^(NSString *name, NSString *type, Ivar iv) {
+        if (me || ![name isEqualToString:@"_actorId"]) return;
+        id value = object_getIvar(vc, iv);
+        if ([value isKindOfClass:NSString.class]) me = [value copy];
+    });
+    id people = HTGet(context, @"participants");
+    if (!me.length || ![people isKindOfClass:NSArray.class] || [people count] > 2) return nil;
+    NSMutableSet *others = [NSMutableSet set];
+    for (id person in [people copy])
+        for (NSString *n in @[@"contactId", @"participantId", @"userId", @"contactFbid", @"fbid", @"id"]) {
+            id v = HTGet(person, n);
+            NSString *found = HTPositiveID(v) ?: ([v isKindOfClass:NSString.class] && HTMatch(v, @"^[0-9]{6,}$") ? v : nil);
+            if (!found) continue;
+            if (![found isEqualToString:me]) [others addObject:found];
+            break;
+        }
+    return others.count == 1 ? others.anyObject : nil;
+}
+
++ (UIViewController *)chatControllerInScene:(UIWindowScene *)scene { return HTChatController(scene); }
+
++ (UIScrollView *)inboxListInScene:(UIWindowScene *)scene {
+    for (UIViewController *vc in HTVisibleControllers(scene)) {
+        if (!HTMatch(NSStringFromClass(vc.class), @"ThreadListViewController$")) continue;
+        NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:vc.view];
+        for (NSUInteger i = 0; i < queue.count && i < 400; i++) {
+            UIView *v = queue[i];
+            if (([v isKindOfClass:UITableView.class] || [v isKindOfClass:UICollectionView.class]) &&
+                v.bounds.size.height > 300) return (UIScrollView *)v;
+            [queue addObjectsFromArray:v.subviews];
+        }
+    }
+    return nil;
+}
+
 + (instancetype)currentInScene:(UIWindowScene *)scene {
     UIViewController *vc = HTChatController(scene);
     if (!vc) return nil;
@@ -208,7 +246,10 @@ static NSString *HTPositiveID(id value) {
     id context = HTContextOf(vc);
     NSString *key = context ? HTPositiveID(HTGet(context, @"threadKey")) : nil;
     if (key) {
-        NSMutableOrderedSet *ids = [NSMutableOrderedSet orderedSetWithObject:key];
+        NSMutableOrderedSet *ids = [NSMutableOrderedSet orderedSet];
+        NSString *other = HTOtherUser(vc, context);
+        if (other) [ids addObject:other];
+        [ids addObject:key];
         NSString *fbid = HTPositiveID(HTGet(context, @"threadFbId"));
         if (fbid) [ids addObject:fbid];
         id type = HTGet(context, @"threadType");
@@ -237,11 +278,35 @@ static NSString *HTPositiveID(id value) {
     [s appendFormat:@"\nMã chat: %@\nTên chat: %@\n", t.key.length ? @"đọc được" : @"KHÔNG", t.title.length ? @"đọc được" : @"KHÔNG"];
     if (t.link.length) {
         NSArray *parts = [t.link componentsSeparatedByString:@":"];
-        [s appendFormat:@"Loại chat: %@, threadFbId %@\n", parts[0], [parts[1] containsString:@","] ? @"khác threadKey" : @"trùng threadKey hoặc trống"];
+        [s appendFormat:@"Loại chat: %@, số mã: %lu\n", parts[0], (unsigned long)[parts[1] componentsSeparatedByString:@","].count];
+    }
+    [s appendFormat:@"App delegate: %@\nScene delegate: %@\n", NSStringFromClass([(id)UIApplication.sharedApplication.delegate class]),
+        NSStringFromClass([(id)scene.delegate class])];
+    UIScrollView *list = [self inboxListInScene:scene];
+    if (list) {
+        [s appendFormat:@"Hộp thư: %@, delegate %@\n", NSStringFromClass(list.class), NSStringFromClass([(id)list.delegate class])];
+        NSMutableOrderedSet *cells = [NSMutableOrderedSet orderedSet];
+        for (id cell in [(UITableView *)list visibleCells]) [cells addObject:NSStringFromClass([cell class])];
+        [s appendFormat:@"Dòng: %@\n", [cells.array componentsJoinedByString:@", "]];
     }
     [s appendFormat:@"Lần mở chat gần nhất: %@\n", HTOpenChatLog()];
     UIViewController *vc = HTChatController(scene);
     if (!vc) return s;
+    id context = HTContextOf(vc);
+    id people = context ? HTGet(context, @"participants") : nil;
+    if ([people isKindOfClass:NSArray.class] && [people count]) {
+        id person = [people firstObject];
+        [s appendFormat:@"Người trong chat: %lu, tìm được người kia: %@, %@\n", (unsigned long)[people count], HTOtherUser(vc, context) ? @"có" : @"KHÔNG",
+            NSStringFromClass([person class])];
+        if (HTIsModel(person)) [s appendFormat:@"  {%@}\n", [HTModelFields(person) componentsJoinedByString:@", "]];
+        unsigned count = 0;
+        Method *methods = class_copyMethodList([person class], &count);
+        for (unsigned i = 0; i < count && i < 80; i++) {
+            NSString *n = NSStringFromSelector(method_getName(methods[i]));
+            if (HTMatch(n, @"id$")) [s appendFormat:@"  -%@\n", n];
+        }
+        free(methods);
+    }
     [s appendFormat:@"\n%@:\n", NSStringFromClass(vc.class)];
     HTEachObjectIvar(vc, ^(NSString *name, NSString *type, Ivar iv) {
         [s appendFormat:@"  %@ %@\n", name, type];

@@ -36,6 +36,8 @@ static const int64_t HTDefaultLabelID = 0;
 
 - (nullable NSArray<HTCustomer *> *)allCustomers:(NSError **)error;
 - (BOOL)save:(HTCustomer *)customer error:(NSError **)error;
+/// Bổ sung link mở chat mà không đổi thứ tự danh sách.
+- (void)setThreadLink:(NSString *)link for:(HTCustomer *)customer;
 - (BOOL)remove:(HTCustomer *)customer error:(NSError **)error;
 
 - (NSArray<HTLabel *> *)labels;
