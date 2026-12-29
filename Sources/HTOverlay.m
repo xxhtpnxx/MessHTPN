@@ -1,4 +1,5 @@
 #import "HTUI.h"
+#import "HTParser.h"
 #import <LocalAuthentication/LocalAuthentication.h>
 
 static const CGFloat kSize = 48;
@@ -17,6 +18,7 @@ static NSString *const kYKey = @"MessHTPN.buttonY";
 @end
 
 @interface HTRootViewController : UIViewController
+- (void)refreshButton;
 - (void)enteredBackground;
 - (void)resignedActive;
 - (void)enteringForeground;
@@ -27,6 +29,7 @@ static NSString *const kYKey = @"MessHTPN.buttonY";
     UIButton *_button;
     UIView *_cover;
     __weak UIWindow *_previousKey;
+    NSString *_buttonState;
     BOOL _authenticating;
     BOOL _needsUnlock;   // vừa rời app, phải mở khóa lại
     BOOL _autoPrompt;    // chỉ tự hỏi Face ID một lần mỗi lần quay lại
@@ -102,13 +105,131 @@ static NSString *const kYKey = @"MessHTPN.buttonY";
 
 - (void)open {
     if (self.presentedViewController) return;
+    HTThread *thread = [HTThread currentInScene:self.view.window.windowScene];
     [self authenticate:^(BOOL ok) {
-        if (ok && !self.presentedViewController) [self showList];
+        if (ok && !self.presentedViewController) [self openThread:thread];
     }];
 }
 
-- (void)showList {
-    HTNavigationController *nav = [[HTNavigationController alloc] initWithRootViewController:[HTListViewController new]];
+#pragma mark - Đoạn chat → thẻ khách
+
+static BOOL HTSameTitle(NSString *a, NSString *b) { return [HTFold(a) isEqualToString:HTFold(b)]; }
+
+/// Khách gắn với đoạn chat: đúng mã, và tên không mâu thuẫn. Nếu Messenger đổi cách lưu làm
+/// mã đọc sai, tên sẽ lệch, nên không bao giờ tự mở nhầm thẻ của người khác.
+static HTCustomer *HTExactMatch(HTThread *t, NSArray<HTCustomer *> *all) {
+    if (!t.key.length) {
+        // Không đọc được mã: dùng tên, chỉ khi đúng một khách từng gắn với tên đó.
+        HTCustomer *only = nil;
+        for (HTCustomer *c in all) {
+            if (!t.title.length || !c.threadTitle.length || !HTSameTitle(c.threadTitle, t.title)) continue;
+            if (only) return nil;
+            only = c;
+        }
+        return only;
+    }
+    for (HTCustomer *c in all)
+        if ([c.threadKey isEqualToString:t.key])
+            return !t.title.length || !c.threadTitle.length || HTSameTitle(t.title, c.threadTitle) ? c : nil;
+    return nil;
+}
+
+/// Khách có thể là người này, cần người dùng xác nhận.
+static NSArray<HTCustomer *> *HTPossibleMatches(HTThread *t, NSArray<HTCustomer *> *all) {
+    NSMutableArray *out = [NSMutableArray array];
+    for (HTCustomer *c in all) {
+        BOOL sameKey = t.key.length && [c.threadKey isEqualToString:t.key];
+        BOOL sameName = t.title.length && (HTSameTitle(c.threadTitle, t.title) || HTSameTitle(c.name, t.title));
+        if (sameKey || sameName) [out addObject:c];
+    }
+    return out;
+}
+
+- (void)openThread:(HTThread *)thread {
+    NSArray<HTCustomer *> *all = thread ? [HTStore.shared allCustomers:nil] : nil;
+    if (!all) { [self showCard:nil]; return; } // không ở trong chat, hoặc lỗi dữ liệu: danh sách sẽ báo
+    HTCustomer *match = HTExactMatch(thread, all);
+    if (match) {
+        HTEditViewController *card = [[HTEditViewController alloc] initWithCustomer:match];
+        if (!match.threadTitle.length) card.thread = thread;
+        if (!thread.key.length) card.notice = @"Nhận theo tên chat, hãy kiểm tra đúng người";
+        [self showCard:card];
+        return;
+    }
+
+    NSString *title = thread.title.length ? thread.title : @"Đoạn chat này";
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:title message:@"Chat này chưa gắn với khách nào."
+                                                       preferredStyle:UIAlertControllerStyleActionSheet];
+    [a addAction:[UIAlertAction actionWithTitle:@"Tạo thẻ khách mới" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        HTCustomer *c = [HTCustomer new];
+        HTEditViewController *card = [[HTEditViewController alloc] initWithCustomer:c];
+        card.thread = thread;
+        [card fillName:thread.title];
+        [self showCard:card];
+    }]];
+    NSArray<HTCustomer *> *possible = HTPossibleMatches(thread, all);
+    for (HTCustomer *c in [possible subarrayWithRange:NSMakeRange(0, MIN(possible.count, 3u))]) {
+        NSString *who = [NSString stringWithFormat:@"Có phải %@%@?", c.name.length ? c.name : c.phone,
+                         c.name.length && c.phone.length ? [@" · " stringByAppendingString:c.phone] : @""];
+        [a addAction:[UIAlertAction actionWithTitle:who style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+            [self attach:c to:thread];
+        }]];
+    }
+    if (all.count) [a addAction:[UIAlertAction actionWithTitle:@"Gắn với khách đã có" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        [self pickCustomerFor:thread];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Xem danh sách khách" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        [self showCard:nil];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Hủy" style:UIAlertActionStyleCancel handler:nil]];
+    a.popoverPresentationController.sourceView = _button;
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+- (void)attach:(HTCustomer *)customer to:(HTThread *)thread {
+    HTEditViewController *card = [[HTEditViewController alloc] initWithCustomer:customer];
+    card.thread = thread;
+    card.notice = @"Kiểm tra đúng khách rồi bấm Lưu để gắn với đoạn chat này";
+    [self showCard:card];
+}
+
+- (void)pickCustomerFor:(HTThread *)thread {
+    HTListViewController *list = [HTListViewController new];
+    __weak HTListViewController *weakList = list;
+    list.onPick = ^(HTCustomer *c) {
+        HTEditViewController *card = [[HTEditViewController alloc] initWithCustomer:c];
+        card.thread = thread;
+        card.notice = @"Kiểm tra đúng khách rồi bấm Lưu để gắn với đoạn chat này";
+        UINavigationController *nav = weakList.navigationController;
+        // Thay danh sách chọn bằng danh sách thường, để bấm Lưu xong quay về đúng chỗ.
+        [nav setViewControllers:@[[HTListViewController new], card] animated:YES];
+    };
+    [self present:@[list]];
+}
+
+/// Nút đổi sang màu nhãn khi chat đang mở đã có thẻ.
+- (void)refreshButton {
+    if (self.presentedViewController || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    HTThread *t = [HTThread currentInScene:self.view.window.windowScene];
+    NSString *state = [NSString stringWithFormat:@"%lu|%@|%@", (unsigned long)HTStore.shared.revision, t.key ?: @"-", t.title ?: @"-"];
+    if ([state isEqualToString:_buttonState]) return;
+    _buttonState = state;
+    HTCustomer *c = t ? HTExactMatch(t, [HTStore.shared allCustomers:nil] ?: @[]) : nil;
+    UIButtonConfiguration *cfg = _button.configuration;
+    cfg.image = [UIImage systemImageNamed:c ? @"person.crop.circle.badge.checkmark" : t ? @"person.crop.circle.badge.plus" : @"person.text.rectangle"];
+    cfg.baseBackgroundColor = c ? HTColor([HTStore.shared labelWithID:c.labelID].rgb) : UIColor.systemBlueColor;
+    _button.configuration = cfg;
+    _button.accessibilityLabel = c ? @"Mở thẻ khách của chat này" : t ? @"Thêm khách từ chat này" : @"Khách hàng";
+}
+
+- (void)showCard:(HTEditViewController *)card {
+    HTListViewController *list = [HTListViewController new];
+    [self present:card ? @[list, card] : @[list]];
+}
+
+- (void)present:(NSArray<UIViewController *> *)stack {
+    HTNavigationController *nav = [HTNavigationController new];
+    nav.viewControllers = stack;
     __weak typeof(self) weakSelf = self;
     nav.onClose = ^{ [weakSelf closed]; };
     for (UIWindow *w in self.view.window.windowScene.windows)
@@ -122,6 +243,7 @@ static NSString *const kYKey = @"MessHTPN.buttonY";
     [self hideCover];
     _needsUnlock = NO;
     [_previousKey makeKeyWindow];
+    [self refreshButton];
 }
 
 #pragma mark - Che nội dung
@@ -202,6 +324,10 @@ static HTOverlayWindow *gWindow;
     gWindow.backgroundColor = UIColor.clearColor;
     gWindow.rootViewController = [HTRootViewController new];
     gWindow.hidden = NO;
+    NSTimer *timer = [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *t) {
+        [(HTRootViewController *)gWindow.rootViewController refreshButton];
+    }];
+    timer.tolerance = 0.3;
 }
 
 // Chạm ngoài nút nổi thì trả về cho Messenger.

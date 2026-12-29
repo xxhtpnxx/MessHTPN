@@ -1,29 +1,39 @@
 #import "HTUI.h"
 #import "HTParser.h"
+#import <PhotosUI/PhotosUI.h>
+
+@interface HTEditViewController () <PHPickerViewControllerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
+@end
 
 @implementation HTEditViewController {
     HTCustomer *_customer;
-    HTLabel _label;
+    int64_t _labelID;
+    NSArray<NSString *> *_photos; // đang sửa, chưa chắc đã lưu
+    NSInteger _loading;           // số lượt nhập ảnh chưa xong
+    HTPhotoPager *_pager;
+    HTChipBar *_chips;
     UITextField *_name;
     UITextField *_phone;
     UITextView *_address;
     UITextView *_note;
-    UIButton *_labelButton;
     NSArray<NSArray<UITableViewCell *> *> *_sections;
-    UITableViewCell *_callCell, *_copyCell, *_pasteCell, *_deleteCell;
+    UITableViewCell *_copyCell, *_pasteCell, *_deleteCell, *_threadCell, *_unlinkCell;
+    NSArray<UITableViewCell *> *_photoRows, *_infoRows, *_labelRows, *_addressRows, *_noteRows;
+    BOOL _unlink;
 }
 
 - (instancetype)initWithCustomer:(HTCustomer *)customer {
     if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) {
         _customer = customer;
-        _label = customer.label;
+        _labelID = [HTStore.shared labelWithID:customer.labelID].rowID;
+        _photos = customer.photos;
         self.title = customer.rowID ? @"Thẻ khách" : @"Khách mới";
         [self buildFields];
     }
     return self;
 }
 
-- (UITableViewCell *)cellWithView:(UIView *)view height:(CGFloat)height {
+- (UITableViewCell *)cellWithView:(UIView *)view height:(CGFloat)height inset:(CGFloat)inset {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
     view.translatesAutoresizingMaskIntoConstraints = NO;
@@ -34,8 +44,8 @@
     [NSLayoutConstraint activateConstraints:@[
         [view.topAnchor constraintEqualToAnchor:c.topAnchor],
         [view.bottomAnchor constraintEqualToAnchor:c.bottomAnchor],
-        [view.leadingAnchor constraintEqualToAnchor:c.leadingAnchor constant:16],
-        [view.trailingAnchor constraintEqualToAnchor:c.trailingAnchor constant:-16],
+        [view.leadingAnchor constraintEqualToAnchor:c.leadingAnchor constant:inset],
+        [view.trailingAnchor constraintEqualToAnchor:c.trailingAnchor constant:-inset],
         h,
     ]];
     return cell;
@@ -80,54 +90,217 @@
     _address = [self textView:_customer.address label:@"Địa chỉ"];
     _note = [self textView:_customer.note label:@"Ghi chú"];
 
-    _labelButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    _labelButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
-    _labelButton.showsMenuAsPrimaryAction = YES;
-    [self updateLabelButton];
+    __weak typeof(self) weakSelf = self;
+    _pager = [HTPhotoPager new];
+    _pager.clipsToBounds = YES;
+    _pager.layer.cornerRadius = 10;
+    _pager.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
+    _pager.photos = _photos;
+    _pager.onTap = ^(NSInteger i) { [weakSelf viewPhoto:i]; };
+    _chips = [HTChipBar new];
+    _chips.host = self;
+    _chips.selectedID = _labelID;
+    _chips.onPick = ^(int64_t labelID) { [weakSelf pickLabel:labelID]; };
 
     UIColor *tint = UIColor.systemBlueColor;
     _pasteCell = [self actionCell:@"Điền từ tin nhắn đã copy" symbol:@"doc.on.clipboard" color:tint];
-    _callCell = [self actionCell:@"Gọi điện" symbol:@"phone" color:tint];
     _copyCell = [self actionCell:@"Copy thông tin giao hàng" symbol:@"doc.on.doc" color:tint];
     _deleteCell = [self actionCell:@"Xóa khách này" symbol:@"trash" color:UIColor.systemRedColor];
 
-    NSMutableArray *sections = [@[
-        @[[self cellWithView:_name height:44], [self cellWithView:_phone height:44], [self cellWithView:_labelButton height:44]],
-        @[[self cellWithView:_address height:76]],
-        @[[self cellWithView:_note height:120]],
-        @[_pasteCell, _copyCell, _callCell],
-    ] mutableCopy];
-    if (_customer.rowID) [sections addObject:@[_deleteCell]];
-    _sections = sections;
+    _threadCell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    _threadCell.selectionStyle = UITableViewCellSelectionStyleNone;
+    _unlinkCell = [self actionCell:@"Gỡ đoạn chat khỏi thẻ" symbol:@"link" color:UIColor.systemRedColor];
+
+    // Lần đầu mở, UITextView chưa có chiều rộng nên để chiều cao tối thiểu, sau đó tự giãn theo chữ.
+    _address.scrollEnabled = _note.scrollEnabled = NO;
+    _address.delegate = _note.delegate = (id)self;
+    [self updateThreadCell];
 }
 
-- (void)updateLabelButton {
-    __weak typeof(self) weakSelf = self;
-    NSMutableArray *items = [NSMutableArray array];
-    for (NSInteger i = 0; i < HTLabelCount; i++) {
-        UIImage *dot = [[UIImage systemImageNamed:@"circle.fill"] imageWithTintColor:HTLabelColor(i)
-                                                                      renderingMode:UIImageRenderingModeAlwaysOriginal];
-        UIAction *a = [UIAction actionWithTitle:HTLabelTitle(i) image:dot identifier:nil
-                                        handler:^(__kindof UIAction *x) { [weakSelf pickLabel:i]; }];
-        a.state = i == _label ? UIMenuElementStateOn : UIMenuElementStateOff;
-        [items addObject:a];
+- (NSArray<NSArray<UITableViewCell *> *> *)buildSections {
+    if (!_photoRows) {
+        _photoRows = @[[self cellWithView:_pager height:300 inset:0], [self cellWithView:[self photoButtons] height:56 inset:12]];
+        _infoRows = @[[self cellWithView:_name height:48 inset:16], [self cellWithView:[self phoneRow] height:48 inset:16]];
+        _labelRows = @[[self cellWithView:_chips height:56 inset:0]];
+        _addressRows = @[[self cellWithView:_address height:60 inset:16]];
+        _noteRows = @[[self cellWithView:_note height:90 inset:16]];
     }
-    _labelButton.menu = [UIMenu menuWithTitle:@"Nhãn" children:items];
-    UIButtonConfiguration *cfg = UIButtonConfiguration.plainButtonConfiguration;
-    cfg.title = HTLabelTitle(_label);
-    cfg.image = [UIImage systemImageNamed:@"circle.fill"];
-    cfg.preferredSymbolConfigurationForImage = [UIImageSymbolConfiguration configurationWithPointSize:12];
-    cfg.imagePadding = 8;
-    cfg.baseForegroundColor = HTLabelColor(_label);
-    cfg.contentInsets = NSDirectionalEdgeInsetsZero;
-    _labelButton.configuration = cfg;
-    _labelButton.accessibilityLabel = [@"Nhãn: " stringByAppendingString:HTLabelTitle(_label)];
+    NSMutableArray *sections = [@[_photoRows, _labelRows, _infoRows, _addressRows, _noteRows, @[_pasteCell, _copyCell]] mutableCopy];
+    if ([self hasThread]) [sections addObject:@[_threadCell, _unlinkCell]];
+    if (_customer.rowID) [sections addObject:@[_deleteCell]];
+    return sections;
 }
 
-- (void)pickLabel:(HTLabel)label {
-    _label = label;
-    [self updateLabelButton];
+- (UIView *)phoneRow {
+    UIButton *call = [UIButton buttonWithType:UIButtonTypeSystem];
+    [call setImage:[UIImage systemImageNamed:@"phone.fill"] forState:UIControlStateNormal];
+    call.accessibilityLabel = @"Gọi điện";
+    [call addTarget:self action:@selector(call) forControlEvents:UIControlEventTouchUpInside];
+    [call.widthAnchor constraintEqualToConstant:44].active = YES;
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[_phone, call]];
+    row.spacing = 8;
+    return row;
 }
+
+- (UIView *)photoButtons {
+    UIStackView *row = [UIStackView new];
+    row.distribution = UIStackViewDistributionFillEqually;
+    row.spacing = 8;
+    row.layoutMarginsRelativeArrangement = YES;
+    row.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(8, 0, 8, 0);
+    NSArray *items = @[@[@"Chụp", @"camera", @"takePhoto"], @[@"Thư viện", @"photo.on.rectangle", @"pickPhotos"], @[@"Dán ảnh", @"doc.on.clipboard", @"pastePhoto"]];
+    for (NSArray *i in items) {
+        UIButtonConfiguration *cfg = UIButtonConfiguration.tintedButtonConfiguration;
+        cfg.image = [UIImage systemImageNamed:i[1]];
+        cfg.imagePadding = 5;
+        cfg.contentInsets = NSDirectionalEdgeInsetsMake(8, 4, 8, 4);
+        cfg.attributedTitle = [[NSAttributedString alloc] initWithString:i[0] attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:14 weight:UIFontWeightMedium]}];
+        cfg.preferredSymbolConfigurationForImage = [UIImageSymbolConfiguration configurationWithPointSize:14];
+        UIButton *b = [UIButton buttonWithConfiguration:cfg primaryAction:nil];
+        [b addTarget:self action:NSSelectorFromString(i[2]) forControlEvents:UIControlEventTouchUpInside];
+        [row addArrangedSubview:b];
+    }
+    return row;
+}
+
+- (void)pickLabel:(int64_t)labelID { _labelID = labelID; }
+
+#pragma mark - Đoạn chat
+
+- (BOOL)hasThread {
+    return !_unlink && (self.thread || _customer.threadKey.length || _customer.threadTitle.length);
+}
+
+- (void)setThread:(HTThread *)thread {
+    _thread = thread;
+    [self updateThreadCell];
+}
+
+- (void)updateThreadCell {
+    UIListContentConfiguration *cfg = UIListContentConfiguration.subtitleCellConfiguration;
+    NSString *title = self.thread.title.length ? self.thread.title : _customer.threadTitle;
+    cfg.text = title.length ? title : @"Đoạn chat đang mở";
+    BOOL linked = self.thread ? [self.thread.key isEqualToString:_customer.threadKey] && [self.thread.title isEqualToString:_customer.threadTitle] : YES;
+    cfg.secondaryText = linked ? @"Đã gắn: mở chat này rồi bấm nút sẽ ra thẻ" : @"Bấm Lưu để gắn với thẻ này";
+    cfg.secondaryTextProperties.color = UIColor.secondaryLabelColor;
+    cfg.image = [UIImage systemImageNamed:@"bubble.left.and.bubble.right"];
+    _threadCell.contentConfiguration = cfg;
+    [self rebuildSections];
+}
+
+- (void)rebuildSections {
+    _sections = [self buildSections];
+    if (self.isViewLoaded) [self.tableView reloadData];
+}
+
+#pragma mark - Ảnh
+
+- (void)setPhotoList:(NSArray<NSString *> *)photos {
+    _photos = photos;
+    _pager.photos = photos;
+}
+
+- (void)viewPhoto:(NSInteger)index {
+    [self.view endEditing:YES];
+    HTPhotoViewer *v = [[HTPhotoViewer alloc] initWithPhotos:_photos index:index];
+    __weak typeof(self) weakSelf = self;
+    v.onDelete = ^(NSString *file) { [weakSelf removePhoto:file]; };
+    [self presentViewController:v animated:YES completion:nil];
+}
+
+- (void)removePhoto:(NSString *)file {
+    NSMutableArray *left = [_photos mutableCopy];
+    [left removeObject:file];
+    [self setPhotoList:left];
+}
+
+/// Mỗi phần tử là NSData, hoặc NSNull nếu không đọc được.
+- (void)importPhotos:(NSArray *)items {
+    _loading++;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSMutableArray *files = [NSMutableArray array];
+        for (id item in items) {
+            @autoreleasepool {
+                NSString *f = [item isKindOfClass:NSData.class] ? HTPhotoImport(item) : nil;
+                if (f) [files addObject:f];
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self->_loading--;
+            NSInteger first = self->_photos.count;
+            if (files.count) {
+                [self setPhotoList:[self->_photos arrayByAddingObjectsFromArray:files]];
+                [self->_pager scrollTo:first];
+            }
+            if (files.count < items.count)
+                HTShowError(self, [NSString stringWithFormat:@"%lu ảnh không thêm được", (unsigned long)(items.count - files.count)], nil);
+        });
+    });
+}
+
+- (void)pickPhotos {
+    PHPickerConfiguration *cfg = [PHPickerConfiguration new];
+    cfg.selectionLimit = 20;
+    cfg.filter = PHPickerFilter.imagesFilter;
+    PHPickerViewController *p = [[PHPickerViewController alloc] initWithConfiguration:cfg];
+    p.delegate = self;
+    [self presentViewController:p animated:YES completion:nil];
+}
+
+- (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
+    [picker dismissViewControllerAnimated:YES completion:nil];
+    if (!results.count) return;
+    _loading++;
+    NSMutableArray *datas = [NSMutableArray array];
+    for (NSUInteger i = 0; i < results.count; i++) [datas addObject:NSNull.null];
+    dispatch_group_t group = dispatch_group_create();
+    [results enumerateObjectsUsingBlock:^(PHPickerResult *r, NSUInteger i, BOOL *stop) {
+        dispatch_group_enter(group);
+        [r.itemProvider loadDataRepresentationForTypeIdentifier:@"public.image" completionHandler:^(NSData *data, NSError *e) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (data) datas[i] = data;
+                dispatch_group_leave(group);
+            });
+        }];
+    }];
+    dispatch_group_notify(group, dispatch_get_main_queue(), ^{
+        self->_loading--;
+        [self importPhotos:datas];
+    });
+}
+
+- (void)takePhoto {
+    // Thiếu khóa này trong Info.plist thì mở camera sẽ làm văng app.
+    if (![UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera] ||
+        !NSBundle.mainBundle.infoDictionary[@"NSCameraUsageDescription"]) {
+        HTShowError(self, @"Không mở được camera", nil);
+        return;
+    }
+    UIImagePickerController *p = [UIImagePickerController new];
+    p.sourceType = UIImagePickerControllerSourceTypeCamera;
+    p.delegate = self;
+    [self presentViewController:p animated:YES completion:nil];
+}
+
+- (void)imagePickerController:(UIImagePickerController *)picker didFinishPickingMediaWithInfo:(NSDictionary<UIImagePickerControllerInfoKey, id> *)info {
+    [picker dismissViewControllerAnimated:YES completion:nil];
+    UIImage *image = info[UIImagePickerControllerOriginalImage];
+    NSData *data = image ? UIImageJPEGRepresentation(image, 0.95) : nil;
+    [self importPhotos:@[data ?: (id)NSNull.null]];
+}
+
+- (void)pastePhoto {
+    NSArray<UIImage *> *images = UIPasteboard.generalPasteboard.images;
+    if (!images.count) {
+        HTShowError(self, @"Chưa có ảnh nào được copy, hoặc bạn chưa cho phép dán.", nil);
+        return;
+    }
+    NSMutableArray *datas = [NSMutableArray array];
+    for (UIImage *i in images) [datas addObject:UIImageJPEGRepresentation(i, 0.95) ?: (id)NSNull.null];
+    [self importPhotos:datas];
+}
+
+#pragma mark - Vòng đời
 
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -156,7 +329,7 @@ static NSString *HTClean(NSString *s) {
 - (BOOL)dirty {
     return ![HTClean(_name.text) isEqualToString:_customer.name] || ![HTClean(_phone.text) isEqualToString:_customer.phone] ||
            ![HTClean(_address.text) isEqualToString:_customer.address] || ![HTClean(_note.text) isEqualToString:_customer.note] ||
-           _label != _customer.label;
+           _labelID != [HTStore.shared labelWithID:_customer.labelID].rowID || ![_photos isEqualToArray:_customer.photos] || _loading > 0 || _unlink;
 }
 
 - (void)cancel {
@@ -174,6 +347,10 @@ static NSString *HTClean(NSString *s) {
 }
 
 - (void)save {
+    if (_loading > 0) {
+        HTShowError(self, @"Đang xử lý ảnh, chờ chút rồi bấm Lưu lại nhé.", nil);
+        return;
+    }
     NSString *name = HTClean(_name.text), *phone = HTClean(_phone.text);
     if (!name.length && !phone.length) {
         HTShowError(self, @"Nhập ít nhất tên hoặc SĐT", nil);
@@ -186,11 +363,18 @@ static NSString *HTClean(NSString *s) {
     c.phone = phone;
     c.address = HTClean(_address.text);
     c.note = HTClean(_note.text);
-    c.label = _label;
+    c.labelID = _labelID;
+    c.photos = _photos;
+    if (!_unlink) {
+        c.threadKey = self.thread.key.length ? self.thread.key : _customer.threadKey;
+        c.threadTitle = self.thread.title.length ? self.thread.title : _customer.threadTitle;
+    }
     NSError *error;
     if ([HTStore.shared save:c error:&error]) [self.navigationController popViewControllerAnimated:YES];
     else HTShowError(self, @"Không lưu được", error);
 }
+
+- (void)fillName:(NSString *)name { if (!HTClean(_name.text).length) _name.text = name; }
 
 - (void)fillFromMessage:(NSString *)text {
     HTParsed *p = HTParseMessage(text);
@@ -217,7 +401,15 @@ static NSString *HTClean(NSString *s) {
     return _sections[indexPath.section][indexPath.row];
 }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    return section == 1 ? @"Địa chỉ" : section == 2 ? @"Ghi chú" : nil;
+    NSArray *rows = _sections[section];
+    if (section == 0) return self.notice;
+    return rows == _labelRows ? @"Nhãn" : rows == _infoRows ? @"Thông tin" : rows == _addressRows ? @"Địa chỉ" :
+           rows == _noteRows ? @"Ghi chú" : rows.firstObject == _threadCell ? @"Đoạn chat" : nil;
+}
+
+- (void)textViewDidChange:(UITextView *)textView {
+    // Cho ô giãn theo chữ mà không mất con trỏ.
+    [UIView performWithoutAnimation:^{ [self.tableView performBatchUpdates:nil completion:nil]; }];
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -234,19 +426,23 @@ static NSString *HTClean(NSString *s) {
         if (!lines.count) return;
         UIPasteboard.generalPasteboard.string = [lines componentsJoinedByString:@"\n"];
         [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeSuccess];
-    } else if (cell == _callCell) {
-        NSCharacterSet *drop = [NSCharacterSet characterSetWithCharactersInString:@"+0123456789"].invertedSet;
-        NSString *num = [[_phone.text ?: @"" componentsSeparatedByCharactersInSet:drop] componentsJoinedByString:@""];
-        if (!num.length) return;
-        NSURL *url = [NSURL URLWithString:[@"tel:" stringByAppendingString:num]];
-        if (url) [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+    } else if (cell == _unlinkCell) {
+        _unlink = YES;
+        [self rebuildSections];
     } else if (cell == _deleteCell) {
         [self confirmDelete];
     }
 }
 
+- (void)call {
+    NSCharacterSet *drop = [NSCharacterSet characterSetWithCharactersInString:@"+0123456789"].invertedSet;
+    NSString *num = [[_phone.text ?: @"" componentsSeparatedByCharactersInSet:drop] componentsJoinedByString:@""];
+    NSURL *url = num.length ? [NSURL URLWithString:[@"tel:" stringByAppendingString:num]] : nil;
+    if (url) [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+}
+
 - (void)confirmDelete {
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Xóa khách này?" message:@"Không khôi phục lại được."
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Xóa khách này?" message:@"Ảnh của khách cũng bị xóa. Không khôi phục lại được."
                                                        preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"Giữ lại" style:UIAlertActionStyleCancel handler:nil]];
     [a addAction:[UIAlertAction actionWithTitle:@"Xóa" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {

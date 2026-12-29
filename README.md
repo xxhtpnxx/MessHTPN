@@ -2,14 +2,14 @@
 
 Tweak iOS rootless (arm64, iOS 15 trở lên) giúp quản lý thông tin khách hàng ngay trong app Messenger.
 
-## Có gì ở v0.1
+## Có gì ở v0.2
 
-- Nút nổi trong Messenger, kéo được, tự dính vào cạnh màn hình
-- Thẻ khách: tên, SĐT, địa chỉ, ghi chú, nhãn màu
-- Copy tin nhắn rồi bấm **+** để tự tách tên, SĐT, địa chỉ
-- Tìm kiếm không cần gõ dấu, lọc theo nhãn
-- Khóa bằng Face ID, che nội dung khi rời app
-- Xuất CSV mở bằng Excel
+- Mở đoạn chat rồi bấm nút nổi: ra đúng thẻ khách đã gắn, hoặc tạo thẻ mới cho chat đó
+- Nút đổi sang màu nhãn khi chat đang mở đã có thẻ
+- Ảnh khách: chụp, chọn từ thư viện, dán; hiển thị lớn, chạm để xem toàn màn hình và phóng to
+- Tự thêm, sửa, xóa nhãn (nhấn giữ nhãn để sửa hoặc xóa)
+- Copy tin nhắn để tự tách tên, SĐT, địa chỉ
+- Tìm kiếm không cần gõ dấu, lọc theo nhãn, khóa Face ID, xuất CSV
 
 ## Cài đặt
 
@@ -22,10 +22,17 @@ Linux, cần `clang`, `lld`, `dpkg-deb`, `git`, `python3` (không cần Theos):
 ```sh
 ./build.sh                    # ra file trong packages/
 python3 tests/test_parser.py  # kiểm tra phần tách tin nhắn
+python3 tests/test_schema.py  # kiểm tra nâng cấp dữ liệu cũ
 ```
 
 ## Dữ liệu
 
 Dữ liệu chỉ lưu trong máy, ở vùng riêng của Messenger, không gửi đi đâu.
-**Xóa app Messenger là mất dữ liệu**, nên hãy xuất CSV thường xuyên. Bản này chưa nhập lại được từ CSV.
+**Xóa app Messenger là mất dữ liệu**, nên hãy xuất CSV thường xuyên. CSV không kèm ảnh, và bản này chưa nhập lại được từ CSV.
 File cơ sở dữ liệu không được mã hóa riêng: Face ID khóa màn hình xem, không chặn được người có quyền root trên máy.
+
+## Nhận diện đoạn chat
+
+Tweak không hook Messenger mà tìm `MSGThreadViewController` trên màn hình rồi đọc `threadQueryKey`. Tên các lớp này
+lấy từ mã nguồn mở [SNMessenger](https://github.com/NguyenASang/SNMessenger). Nếu bản Messenger mới làm hỏng phần này,
+mở một đoạn chat, bấm nút nổi, vào danh sách khách, chọn **⋯ → Copy thông tin chẩn đoán** rồi gửi lại.

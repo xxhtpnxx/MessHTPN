@@ -3,16 +3,6 @@
 
 static NSString *const kLockOffKey = @"MessHTPN.lockOff";
 
-UIColor *HTLabelColor(HTLabel label) {
-    switch (label) {
-        case HTLabelConsulting: return UIColor.systemOrangeColor;
-        case HTLabelClosed: return UIColor.systemGreenColor;
-        case HTLabelDelivered: return UIColor.systemGrayColor;
-        case HTLabelBoom: return UIColor.systemRedColor;
-        default: return UIColor.systemBlueColor;
-    }
-}
-
 void HTShowError(UIViewController *from, NSString *title, NSError *error) {
     UIAlertController *a = [UIAlertController alertControllerWithTitle:title message:error.localizedDescription
                                                        preferredStyle:UIAlertControllerStyleAlert];
@@ -23,16 +13,97 @@ void HTShowError(UIViewController *from, NSString *title, NSError *error) {
 BOOL HTLockEnabled(void) { return ![NSUserDefaults.standardUserDefaults boolForKey:kLockOffKey]; }
 void HTSetLockEnabled(BOOL enabled) { [NSUserDefaults.standardUserDefaults setBool:!enabled forKey:kLockOffKey]; }
 
+#pragma mark - Dòng khách
+
+@interface HTCustomerCell : UITableViewCell
+- (void)show:(HTCustomer *)c;
+@end
+
+@implementation HTCustomerCell {
+    UIImageView *_photo;
+    UILabel *_name, *_detail, *_tag;
+    NSString *_file;
+}
+
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuse {
+    if ((self = [super initWithStyle:style reuseIdentifier:reuse])) {
+        self.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        _photo = [UIImageView new];
+        _photo.clipsToBounds = YES;
+        _photo.layer.cornerRadius = 10;
+        _photo.backgroundColor = UIColor.tertiarySystemFillColor;
+        _photo.tintColor = UIColor.secondaryLabelColor;
+        _name = [UILabel new];
+        _name.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+        _detail = [UILabel new];
+        _detail.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+        _detail.textColor = UIColor.secondaryLabelColor;
+        _detail.numberOfLines = 2;
+        _tag = [UILabel new];
+        _tag.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+        UIStackView *text = [[UIStackView alloc] initWithArrangedSubviews:@[_name, _detail, _tag]];
+        text.axis = UILayoutConstraintAxisVertical;
+        text.spacing = 3;
+        UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[_photo, text]];
+        row.spacing = 12;
+        row.alignment = UIStackViewAlignmentCenter;
+        row.translatesAutoresizingMaskIntoConstraints = NO;
+        [self.contentView addSubview:row];
+        UIView *c = self.contentView;
+        [NSLayoutConstraint activateConstraints:@[
+            [_photo.widthAnchor constraintEqualToConstant:64],
+            [_photo.heightAnchor constraintEqualToConstant:64],
+            [row.topAnchor constraintEqualToAnchor:c.topAnchor constant:10],
+            [row.bottomAnchor constraintEqualToAnchor:c.bottomAnchor constant:-10],
+            [row.leadingAnchor constraintEqualToAnchor:c.leadingAnchor constant:16],
+            [row.trailingAnchor constraintEqualToAnchor:c.trailingAnchor constant:-8],
+        ]];
+    }
+    return self;
+}
+
+- (void)show:(HTCustomer *)c {
+    _name.text = c.name.length ? c.name : c.phone;
+    NSMutableArray *sub = [NSMutableArray array];
+    if (c.name.length && c.phone.length) [sub addObject:c.phone];
+    if (c.address.length) [sub addObject:c.address];
+    _detail.text = [sub componentsJoinedByString:@" · "];
+    _detail.hidden = !sub.count;
+
+    HTLabel *label = [HTStore.shared labelWithID:c.labelID];
+    NSTextAttachment *dot = [NSTextAttachment textAttachmentWithImage:HTDot(label.rgb)];
+    NSMutableAttributedString *tag = [[NSAttributedString attributedStringWithAttachment:dot] mutableCopy];
+    [tag appendAttributedString:[[NSAttributedString alloc] initWithString:[@" " stringByAppendingString:label.name]]];
+    _tag.attributedText = tag;
+
+    _file = c.photos.firstObject;
+    _photo.image = [UIImage systemImageNamed:@"person.fill"];
+    _photo.contentMode = UIViewContentModeCenter;
+    if (!_file) return;
+    NSString *file = _file;
+    __weak typeof(self) weakSelf = self;
+    HTPhotoLoad(file, 260, ^(UIImage *image) {
+        typeof(self) me = weakSelf;
+        if (!image || !me || ![me->_file isEqualToString:file]) return;
+        me->_photo.contentMode = UIViewContentModeScaleAspectFill;
+        me->_photo.image = image;
+    });
+}
+
+@end
+
+#pragma mark - Danh sách
+
 @interface HTListViewController () <UISearchResultsUpdating>
 @end
 
 @implementation HTListViewController {
     NSArray<HTCustomer *> *_all;
     NSArray<HTCustomer *> *_shown;
-    NSInteger _filter; // -1 = tất cả
+    int64_t _filter; // -1 = tất cả
     UISearchController *_search;
-    UIBarButtonItem *_filterItem;
     UIBarButtonItem *_moreItem;
+    HTChipBar *_chips;
     UILabel *_empty;
 }
 
@@ -43,7 +114,7 @@ void HTSetLockEnabled(BOOL enabled) { [NSUserDefaults.standardUserDefaults setBo
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"Khách hàng";
+    self.title = self.onPick ? @"Chọn khách" : @"Khách hàng";
 
     _search = [[UISearchController alloc] initWithSearchResultsController:nil];
     _search.searchResultsUpdater = self;
@@ -54,21 +125,31 @@ void HTSetLockEnabled(BOOL enabled) { [NSUserDefaults.standardUserDefaults setBo
     self.definesPresentationContext = YES;
 
     __weak typeof(self) weakSelf = self;
-    UIAction *blank = [UIAction actionWithTitle:@"Thêm khách mới" image:[UIImage systemImageNamed:@"person.badge.plus"]
-                                     identifier:nil handler:^(__kindof UIAction *a) { [weakSelf addFromClipboard:NO]; }];
-    UIAction *paste = [UIAction actionWithTitle:@"Thêm từ tin nhắn đã copy" image:[UIImage systemImageNamed:@"doc.on.clipboard"]
-                                     identifier:nil handler:^(__kindof UIAction *a) { [weakSelf addFromClipboard:YES]; }];
-    UIBarButtonItem *add = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"plus"]
-                                                             menu:[UIMenu menuWithChildren:@[paste, blank]]];
-    add.accessibilityLabel = @"Thêm khách";
-    _filterItem = [[UIBarButtonItem alloc] initWithImage:nil menu:nil];
-    _filterItem.accessibilityLabel = @"Lọc theo nhãn";
-    _moreItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"ellipsis.circle"] menu:nil];
-    _moreItem.accessibilityLabel = @"Tùy chọn";
-    self.navigationItem.rightBarButtonItems = @[add, _filterItem, _moreItem];
+    if (!self.onPick) {
+        UIAction *blank = [UIAction actionWithTitle:@"Thêm khách mới" image:[UIImage systemImageNamed:@"person.badge.plus"]
+                                         identifier:nil handler:^(__kindof UIAction *a) { [weakSelf addFromClipboard:NO]; }];
+        UIAction *paste = [UIAction actionWithTitle:@"Thêm từ tin nhắn đã copy" image:[UIImage systemImageNamed:@"doc.on.clipboard"]
+                                         identifier:nil handler:^(__kindof UIAction *a) { [weakSelf addFromClipboard:YES]; }];
+        UIBarButtonItem *add = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"plus"]
+                                                                 menu:[UIMenu menuWithChildren:@[blank, paste]]];
+        add.accessibilityLabel = @"Thêm khách";
+        _moreItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"ellipsis.circle"] menu:nil];
+        _moreItem.accessibilityLabel = @"Tùy chọn";
+        self.navigationItem.rightBarButtonItems = @[add, _moreItem];
+        [self rebuildMenu];
+    }
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Đóng" style:UIBarButtonItemStylePlain
                                                                             target:self action:@selector(close)];
-    [self rebuildMenus];
+
+    _chips = [[HTChipBar alloc] initWithFrame:CGRectMake(0, 0, 320, 52)];
+    _chips.host = self;
+    _chips.showsAll = YES;
+    _chips.selectedID = _filter;
+    _chips.onPick = ^(int64_t labelID) { [weakSelf applyFilter:labelID]; };
+    _chips.onChange = ^{ [weakSelf reload]; };
+    self.tableView.tableHeaderView = _chips;
+    self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+    [self.tableView registerClass:HTCustomerCell.class forCellReuseIdentifier:@"c"];
 
     _empty = [UILabel new];
     _empty.numberOfLines = 0;
@@ -79,40 +160,34 @@ void HTSetLockEnabled(BOOL enabled) { [NSUserDefaults.standardUserDefaults setBo
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    [_chips reload]; // nhãn có thể vừa đổi trong thẻ khách
     [self reload];
 }
 
 - (void)close { [self.navigationController dismissViewControllerAnimated:YES completion:nil]; }
 
-- (void)rebuildMenus {
+- (void)rebuildMenu {
     __weak typeof(self) weakSelf = self;
-    NSMutableArray *filters = [NSMutableArray array];
-    for (NSInteger i = -1; i < HTLabelCount; i++) {
-        UIImage *dot = i < 0 ? nil : [[UIImage systemImageNamed:@"circle.fill"]
-            imageWithTintColor:HTLabelColor(i) renderingMode:UIImageRenderingModeAlwaysOriginal];
-        UIAction *a = [UIAction actionWithTitle:i < 0 ? @"Tất cả" : HTLabelTitle(i) image:dot identifier:nil
-                                        handler:^(__kindof UIAction *x) { [weakSelf applyFilter:i]; }];
-        a.state = i == _filter ? UIMenuElementStateOn : UIMenuElementStateOff;
-        [filters addObject:a];
-    }
-    _filterItem.menu = [UIMenu menuWithTitle:@"Lọc theo nhãn" children:filters];
-    _filterItem.image = [UIImage systemImageNamed:_filter < 0 ? @"line.3.horizontal.decrease.circle"
-                                                              : @"line.3.horizontal.decrease.circle.fill"];
-
     UIAction *csv = [UIAction actionWithTitle:@"Xuất CSV (Excel)" image:[UIImage systemImageNamed:@"square.and.arrow.up"]
                                    identifier:nil handler:^(__kindof UIAction *a) { [weakSelf exportCSV]; }];
     UIAction *lock = [UIAction actionWithTitle:@"Khóa bằng Face ID" image:[UIImage systemImageNamed:@"faceid"]
                                     identifier:nil handler:^(__kindof UIAction *a) {
         HTSetLockEnabled(!HTLockEnabled());
-        [weakSelf rebuildMenus];
+        [weakSelf rebuildMenu];
     }];
     lock.state = HTLockEnabled() ? UIMenuElementStateOn : UIMenuElementStateOff;
-    _moreItem.menu = [UIMenu menuWithChildren:@[csv, lock]];
+    UIAction *diag = [UIAction actionWithTitle:@"Copy thông tin chẩn đoán" image:[UIImage systemImageNamed:@"stethoscope"]
+                                    identifier:nil handler:^(__kindof UIAction *a) { [weakSelf copyDiagnostics]; }];
+    _moreItem.menu = [UIMenu menuWithChildren:@[csv, lock, diag]];
 }
 
-- (void)applyFilter:(NSInteger)filter {
+- (void)copyDiagnostics {
+    UIPasteboard.generalPasteboard.string = [HTThread diagnosticsInScene:self.view.window.windowScene];
+    HTShowError(self, @"Đã copy. Dán gửi cho người làm tweak; nội dung chỉ có tên class, không có tên khách hay tin nhắn.", nil);
+}
+
+- (void)applyFilter:(int64_t)filter {
     _filter = filter;
-    [self rebuildMenus];
     [self refresh];
 }
 
@@ -126,14 +201,14 @@ void HTSetLockEnabled(BOOL enabled) { [NSUserDefaults.standardUserDefaults setBo
 
 - (void)refresh {
     NSString *query = HTFold([_search.searchBar.text ?: @"" stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]);
-    NSInteger filter = _filter;
+    int64_t filter = _filter;
     _shown = [_all filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(HTCustomer *c, NSDictionary *b) {
-        if (filter >= 0 && c.label != filter) return NO;
+        if (filter >= 0 && c.labelID != filter) return NO;
         if (!query.length) return YES;
-        NSString *hay = HTFold([@[c.name, c.phone, c.address, c.note] componentsJoinedByString:@"\n"]);
+        NSString *hay = HTFold([@[c.name, c.phone, c.address, c.note, c.threadTitle] componentsJoinedByString:@"\n"]);
         return [hay containsString:query];
     }]];
-    _empty.text = _all.count ? @"Không có khách nào khớp" : @"Chưa có khách nào.\nCopy tin nhắn có SĐT, địa chỉ rồi bấm + để thêm.";
+    _empty.text = _all.count ? @"Không có khách nào khớp" : @"Chưa có khách nào.\nBấm + để thêm khách đầu tiên.";
     self.tableView.backgroundView = _shown.count ? nil : _empty;
     [self.tableView reloadData];
 }
@@ -174,29 +249,16 @@ void HTSetLockEnabled(BOOL enabled) { [NSUserDefaults.standardUserDefaults setBo
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return _shown.count; }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"c"]
-        ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"c"];
-    HTCustomer *c = _shown[indexPath.row];
-    UIListContentConfiguration *cfg = UIListContentConfiguration.subtitleCellConfiguration;
-    cfg.text = c.name.length ? c.name : (c.phone.length ? c.phone : @"(Chưa có tên)");
-    NSMutableArray *sub = [NSMutableArray arrayWithObject:HTLabelTitle(c.label)];
-    if (c.name.length && c.phone.length) [sub addObject:c.phone];
-    if (c.address.length) [sub addObject:c.address];
-    cfg.secondaryText = [sub componentsJoinedByString:@" · "];
-    cfg.secondaryTextProperties.color = UIColor.secondaryLabelColor;
-    cfg.secondaryTextProperties.numberOfLines = 2;
-    cfg.image = [UIImage systemImageNamed:@"circle.fill"];
-    cfg.imageProperties.tintColor = HTLabelColor(c.label);
-    cfg.imageProperties.preferredSymbolConfiguration = [UIImageSymbolConfiguration configurationWithPointSize:12];
-    cell.contentConfiguration = cfg;
-    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    HTCustomerCell *cell = [tableView dequeueReusableCellWithIdentifier:@"c" forIndexPath:indexPath];
+    [cell show:_shown[indexPath.row]];
     return cell;
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    [self.navigationController pushViewController:[[HTEditViewController alloc] initWithCustomer:_shown[indexPath.row]]
-                                         animated:YES];
+    HTCustomer *c = _shown[indexPath.row];
+    if (self.onPick) { self.onPick(c); return; }
+    [self.navigationController pushViewController:[[HTEditViewController alloc] initWithCustomer:c] animated:YES];
 }
 
 @end

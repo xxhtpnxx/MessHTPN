@@ -1,0 +1,15 @@
+#import <UIKit/UIKit.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+/// Đoạn chat đang mở trong Messenger.
+@interface HTThread : NSObject
+@property (nonatomic, copy) NSString *key;   // "" nếu không đọc được
+@property (nonatomic, copy) NSString *title; // "" nếu không đọc được
+/// nil nếu không ở trong đoạn chat nào.
++ (nullable instancetype)currentInScene:(nullable UIWindowScene *)scene;
+/// Cấu trúc màn hình hiện tại để sửa lỗi. Không chứa tên, mã chat hay tin nhắn.
++ (NSString *)diagnosticsInScene:(nullable UIWindowScene *)scene;
+@end
+
+NS_ASSUME_NONNULL_END
