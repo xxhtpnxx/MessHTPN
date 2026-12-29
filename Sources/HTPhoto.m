@@ -1,5 +1,6 @@
 #import "HTUI.h"
 #import <ImageIO/ImageIO.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 static UIImage *HTDownsample(CGImageSourceRef src, CGFloat pixels) {
     NSDictionary *opt = @{
@@ -15,17 +16,73 @@ static UIImage *HTDownsample(CGImageSourceRef src, CGFloat pixels) {
     return image;
 }
 
-NSString *HTPhotoImport(NSData *data) {
-    CGImageSourceRef src = data.length ? CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL) : NULL;
-    if (!src) return nil;
-    UIImage *image = HTDownsample(src, 2560);
-    CFRelease(src);
+static const CGFloat kMaxPixels = 2560;
+
+static NSError *HTPhotoError(NSString *message) {
+    return [NSError errorWithDomain:@"MessHTPN" code:2 userInfo:@{NSLocalizedDescriptionKey: message}];
+}
+
+/// Vẽ lại ảnh, dùng khi ImageIO không đọc được hoặc nguồn chỉ có UIImage.
+static UIImage *HTRedraw(UIImage *image) {
+    CGSize px = CGSizeMake(image.size.width * image.scale, image.size.height * image.scale);
+    if (px.width < 1 || px.height < 1) return nil;
+    CGFloat k = MIN(1, kMaxPixels / MAX(px.width, px.height));
+    CGRect r = CGRectMake(0, 0, MAX(1, round(px.width * k)), MAX(1, round(px.height * k)));
+    UIGraphicsImageRendererFormat *f = [UIGraphicsImageRendererFormat new];
+    f.scale = 1;
+    f.opaque = YES;
+    f.preferredRange = UIGraphicsImageRendererFormatRangeStandard;
+    return [[[UIGraphicsImageRenderer alloc] initWithSize:r.size format:f] imageWithActions:^(UIGraphicsImageRendererContext *c) {
+        [UIColor.whiteColor setFill];
+        UIRectFill(r);
+        [image drawInRect:r];
+    }];
+}
+
+NSString *HTPhotoImport(id item, NSError **error) {
+    UIImage *image = nil;
+    if ([item isKindOfClass:NSError.class]) {
+        if (error) *error = item;
+        return nil;
+    }
+    if ([item isKindOfClass:UIImage.class]) image = HTRedraw(item);
+    if ([item isKindOfClass:NSData.class]) {
+        CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)item, NULL);
+        if (src) {
+            image = HTDownsample(src, kMaxPixels);
+            CFRelease(src);
+        }
+        if (!image) {
+            UIImage *plain = [UIImage imageWithData:item];
+            image = plain ? HTRedraw(plain) : nil;
+        }
+    }
     NSData *jpeg = image ? UIImageJPEGRepresentation(image, 0.85) : nil;
-    if (!jpeg) return nil;
+    if (!jpeg) {
+        if (error) *error = HTPhotoError([NSString stringWithFormat:@"Không giải mã được ảnh (%@, %lu byte)", [item class],
+                                          (unsigned long)([item isKindOfClass:NSData.class] ? [item length] : 0)]);
+        return nil;
+    }
+    NSURL *dir = HTStore.photoDirectory;
+    if (![NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:error]) return nil;
     NSString *file = [NSUUID.UUID.UUIDString stringByAppendingString:@".jpg"];
-    NSURL *url = [HTStore.photoDirectory URLByAppendingPathComponent:file];
-    NSDataWritingOptions opt = NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication;
-    return [jpeg writeToURL:url options:opt error:nil] ? file : nil;
+    NSURL *url = [dir URLByAppendingPathComponent:file];
+    if ([jpeg writeToURL:url options:NSDataWritingAtomic error:error]) return file;
+    return nil;
+}
+
+NSArray *HTPasteboardImages(void) {
+    UIPasteboard *pb = UIPasteboard.generalPasteboard;
+    NSArray *images = pb.images;
+    if (images.count) return images;
+    // Có app chỉ ghi dữ liệu thô với kiểu mà UIKit không tự đổi thành UIImage.
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *type in pb.pasteboardTypes) {
+        if (![[UTType typeWithIdentifier:type] conformsToType:UTTypeImage]) continue;
+        NSData *data = [pb dataForPasteboardType:type];
+        if (data.length) { [out addObject:data]; break; }
+    }
+    return out;
 }
 
 void HTPhotoLoad(NSString *file, CGFloat pixels, void (^done)(UIImage *)) {
@@ -146,6 +203,92 @@ static UILabel *HTCounter(void) {
     return l;
 }
 
+#pragma mark - Ô dán ảnh
+
+/// Ô nhập chỉ nhận ảnh. Là UITextView thật nên bàn phím, menu Dán và các tweak quản lý clipboard đều dùng được.
+@interface HTPasteField : UITextView <UITextViewDelegate>
+@property (nonatomic, copy) void (^onPaste)(NSArray *items);
+@property (nonatomic, copy) void (^onFocus)(BOOL focused);
+@end
+
+@implementation HTPasteField {
+    NSTimer *_timer;
+    NSInteger _seen;    // changeCount lần kiểm tra gần nhất
+    NSInteger _handled; // changeCount đã lấy ảnh, để không thêm hai lần
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame textContainer:nil])) {
+        self.delegate = self;
+        self.backgroundColor = UIColor.clearColor;
+        self.scrollEnabled = NO;
+        self.autocorrectionType = UITextAutocorrectionTypeNo;
+        self.spellCheckingType = UITextSpellCheckingTypeNo;
+        self.accessibilityLabel = @"Ô dán ảnh";
+        _handled = -1;
+    }
+    return self;
+}
+
+- (void)dealloc { [_timer invalidate]; }
+
+- (BOOL)canPerformAction:(SEL)action withSender:(id)sender {
+    return action == @selector(paste:) && UIPasteboard.generalPasteboard.hasImages;
+}
+
+- (void)paste:(id)sender { [self take]; }
+
+- (void)take {
+    NSInteger count = UIPasteboard.generalPasteboard.changeCount;
+    if (count == _handled) return;
+    NSArray *items = HTPasteboardImages();
+    if (!items.count) return;
+    _handled = _seen = count;
+    if (self.onPaste) self.onPaste(items);
+}
+
+// Chọn ảnh trong CopyHTPN có thể chỉ đổi clipboard mà không gọi paste:, nên khi ô đang mở thì theo dõi clipboard.
+- (void)tick {
+    NSInteger count = UIPasteboard.generalPasteboard.changeCount;
+    if (count == _seen) return;
+    _seen = count;
+    if (UIPasteboard.generalPasteboard.hasImages) [self take];
+}
+
+- (void)textViewDidBeginEditing:(UITextView *)textView {
+    _seen = UIPasteboard.generalPasteboard.changeCount;
+    _handled = -1;
+    __weak typeof(self) weakSelf = self;
+    [_timer invalidate];
+    _timer = [NSTimer scheduledTimerWithTimeInterval:0.4 repeats:YES block:^(NSTimer *t) { [weakSelf tick]; }];
+    if (self.onFocus) self.onFocus(YES);
+}
+
+- (void)textViewDidEndEditing:(UITextView *)textView {
+    [_timer invalidate];
+    _timer = nil;
+    if (self.onFocus) self.onFocus(NO);
+}
+
+- (BOOL)textView:(UITextView *)textView shouldChangeTextInRange:(NSRange)range replacementText:(NSString *)text {
+    if ([text isEqualToString:@"\n"]) [self resignFirstResponder];
+    return NO;
+}
+
+// Phòng khi nội dung được chèn thẳng (ảnh đính kèm, chữ), không qua paste:.
+- (void)textViewDidChange:(UITextView *)textView {
+    NSMutableArray *items = [NSMutableArray array];
+    [self.attributedText enumerateAttribute:NSAttachmentAttributeName inRange:NSMakeRange(0, self.attributedText.length) options:0
+                                 usingBlock:^(NSTextAttachment *a, NSRange r, BOOL *stop) {
+        id found = a.image ?: a.contents ?: a.fileWrapper.regularFileContents;
+        if (found) [items addObject:found];
+    }];
+    if (self.attributedText.length) self.attributedText = [NSAttributedString new];
+    if (items.count && self.onPaste) self.onPaste(items);
+}
+
+@end
+
 #pragma mark - Hàng ảnh trong thẻ
 
 @interface HTPhotoPager () <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout>
@@ -155,6 +298,7 @@ static UILabel *HTCounter(void) {
     UICollectionView *_cv;
     UILabel *_counter;
     UILabel *_empty;
+    HTPasteField *_paste;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -167,12 +311,38 @@ static UILabel *HTCounter(void) {
         _counter = HTCounter();
         [self addSubview:_counter];
         _empty = [UILabel new];
-        _empty.text = @"Chưa có ảnh";
+        _empty.numberOfLines = 0;
         _empty.textAlignment = NSTextAlignmentCenter;
         _empty.textColor = UIColor.secondaryLabelColor;
         [self addSubview:_empty];
+        __weak typeof(self) weakSelf = self;
+        _paste = [HTPasteField new];
+        _paste.onPaste = ^(NSArray *items) { if (weakSelf.onPaste) weakSelf.onPaste(items); };
+        _paste.onFocus = ^(BOOL focused) { [weakSelf updatePasteState]; };
+        [self addSubview:_paste];
+        [self updatePasteState];
     }
     return self;
+}
+
+- (void)beginPaste {
+    _paste.hidden = NO; // ô đang ẩn thì không mở được bàn phím
+    [_paste becomeFirstResponder];
+}
+
+/// Chưa có ảnh: cả khung là ô dán. Có ảnh rồi: ô dán chỉ là một dải ở dưới, hiện khi đang chờ dán.
+- (void)updatePasteState {
+    BOOL focused = _paste.isFirstResponder, any = _photos.count > 0;
+    _empty.text = focused ? @"Chọn ảnh trong CopyHTPN, hoặc nhấn giữ ở đây rồi bấm Dán"
+                          : @"Chưa có ảnh\nChạm vào đây để dán ảnh";
+    _empty.hidden = any && !focused;
+    _empty.font = [UIFont systemFontOfSize:any ? 13 : 16];
+    _empty.textColor = any ? UIColor.whiteColor : UIColor.secondaryLabelColor;
+    _empty.backgroundColor = any ? [UIColor colorWithWhite:0 alpha:0.7] : UIColor.clearColor;
+    _paste.hidden = any && !focused;
+    self.layer.borderColor = UIColor.systemBlueColor.CGColor;
+    self.layer.borderWidth = focused ? 2 : 0;
+    [self setNeedsLayout];
 }
 
 - (NSInteger)page { return _cv.bounds.size.width > 0 ? (NSInteger)round(_cv.contentOffset.x / _cv.bounds.size.width) : 0; }
@@ -185,14 +355,17 @@ static UILabel *HTCounter(void) {
         [_cv.collectionViewLayout invalidateLayout];
         _cv.contentOffset = CGPointMake(page * self.bounds.size.width, 0);
     }
-    _empty.frame = self.bounds;
-    _counter.frame = CGRectMake(self.bounds.size.width - 64, self.bounds.size.height - 36, 52, 24);
+    CGRect strip = self.bounds;
+    if (_photos.count) { strip.origin.y = MAX(0, strip.size.height - 48); strip.size.height = 48; }
+    _empty.frame = _photos.count ? strip : CGRectInset(strip, 24, 0);
+    _paste.frame = strip;
+    _counter.frame = CGRectMake(self.bounds.size.width - 64, 12, 52, 24);
 }
 
 - (void)setPhotos:(NSArray<NSString *> *)photos {
     _photos = [photos copy];
-    _empty.hidden = photos.count > 0;
     [_cv reloadData];
+    [self updatePasteState];
     [self updateCounter];
 }
 

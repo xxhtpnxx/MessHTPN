@@ -207,7 +207,7 @@ static UIViewController *HTChatController(UIWindowScene *scene) {
 
 + (NSString *)diagnosticsInScene:(UIWindowScene *)scene {
     NSMutableString *s = [NSMutableString string];
-    [s appendFormat:@"MessHTPN 0.2.0\nMessenger %@\niOS %@\n\nMàn hình đang hiện:\n",
+    [s appendFormat:@"MessHTPN " HT_VERSION @"\nMessenger %@\niOS %@\n\nMàn hình đang hiện:\n",
         NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"], UIDevice.currentDevice.systemVersion];
     for (UIViewController *vc in HTVisibleControllers(scene)) [s appendFormat:@"- %@\n", NSStringFromClass(vc.class)];
     HTThread *t = [self currentInScene:scene];

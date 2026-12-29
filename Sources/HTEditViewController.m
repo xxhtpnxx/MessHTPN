@@ -1,6 +1,8 @@
 #import "HTUI.h"
 #import "HTParser.h"
+#import <Photos/Photos.h>
 #import <PhotosUI/PhotosUI.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 @interface HTEditViewController () <PHPickerViewControllerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
 @end
@@ -10,6 +12,7 @@
     int64_t _labelID;
     NSArray<NSString *> *_photos; // đang sửa, chưa chắc đã lưu
     NSInteger _loading;           // số lượt nhập ảnh chưa xong
+    NSInteger _pasted;            // changeCount của clipboard ở lần dán gần nhất
     HTPhotoPager *_pager;
     HTChipBar *_chips;
     UITextField *_name;
@@ -27,6 +30,7 @@
         _customer = customer;
         _labelID = [HTStore.shared labelWithID:customer.labelID].rowID;
         _photos = customer.photos;
+        _pasted = -1;
         self.title = customer.rowID ? @"Thẻ khách" : @"Khách mới";
         [self buildFields];
     }
@@ -97,6 +101,7 @@
     _pager.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
     _pager.photos = _photos;
     _pager.onTap = ^(NSInteger i) { [weakSelf viewPhoto:i]; };
+    _pager.onPaste = ^(NSArray *items) { [weakSelf addPasted:items]; };
     _chips = [HTChipBar new];
     _chips.host = self;
     _chips.selectedID = _labelID;
@@ -108,7 +113,7 @@
     _deleteCell = [self actionCell:@"Xóa khách này" symbol:@"trash" color:UIColor.systemRedColor];
 
     _threadCell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-    _threadCell.selectionStyle = UITableViewCellSelectionStyleNone;
+    _threadCell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     _unlinkCell = [self actionCell:@"Gỡ đoạn chat khỏi thẻ" symbol:@"link" color:UIColor.systemRedColor];
 
     // Lần đầu mở, UITextView chưa có chiều rộng nên để chiều cao tối thiểu, sau đó tự giãn theo chữ.
@@ -126,7 +131,10 @@
         _noteRows = @[[self cellWithView:_note height:90 inset:16]];
     }
     NSMutableArray *sections = [@[_photoRows, _labelRows, _infoRows, _addressRows, _noteRows, @[_pasteCell, _copyCell]] mutableCopy];
-    if ([self hasThread]) [sections addObject:@[_threadCell, _unlinkCell]];
+    if ([self hasThread]) {
+        [sections insertObject:@[_threadCell] atIndex:1];
+        [sections addObject:@[_unlinkCell]];
+    }
     if (_customer.rowID) [sections addObject:@[_deleteCell]];
     return sections;
 }
@@ -181,7 +189,7 @@
     NSString *title = self.thread.title.length ? self.thread.title : _customer.threadTitle;
     cfg.text = title.length ? title : @"Đoạn chat đang mở";
     BOOL linked = self.thread ? [self.thread.key isEqualToString:_customer.threadKey] && [self.thread.title isEqualToString:_customer.threadTitle] : YES;
-    cfg.secondaryText = linked ? @"Đã gắn: mở chat này rồi bấm nút sẽ ra thẻ" : @"Bấm Lưu để gắn với thẻ này";
+    cfg.secondaryText = linked ? @"Chạm để mở cuộc trò chuyện" : @"Bấm Lưu để gắn với thẻ này";
     cfg.secondaryTextProperties.color = UIColor.secondaryLabelColor;
     cfg.image = [UIImage systemImageNamed:@"bubble.left.and.bubble.right"];
     _threadCell.contentConfiguration = cfg;
@@ -214,15 +222,18 @@
     [self setPhotoList:left];
 }
 
-/// Mỗi phần tử là NSData, hoặc NSNull nếu không đọc được.
+/// Mỗi phần tử là NSData, UIImage, hoặc NSError nếu không lấy được.
 - (void)importPhotos:(NSArray *)items {
     _loading++;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSMutableArray *files = [NSMutableArray array];
+        NSError *lastError = nil;
         for (id item in items) {
             @autoreleasepool {
-                NSString *f = [item isKindOfClass:NSData.class] ? HTPhotoImport(item) : nil;
+                NSError *error = nil;
+                NSString *f = HTPhotoImport(item, &error);
                 if (f) [files addObject:f];
+                else lastError = error;
             }
         }
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -233,13 +244,14 @@
                 [self->_pager scrollTo:first];
             }
             if (files.count < items.count)
-                HTShowError(self, [NSString stringWithFormat:@"%lu ảnh không thêm được", (unsigned long)(items.count - files.count)], nil);
+                HTShowError(self, [NSString stringWithFormat:@"%lu ảnh không thêm được", (unsigned long)(items.count - files.count)], lastError);
         });
     });
 }
 
 - (void)pickPhotos {
-    PHPickerConfiguration *cfg = [PHPickerConfiguration new];
+    // Kèm thư viện để có mã ảnh, dùng cho cách lấy dự phòng cuối cùng bên dưới.
+    PHPickerConfiguration *cfg = [[PHPickerConfiguration alloc] initWithPhotoLibrary:PHPhotoLibrary.sharedPhotoLibrary];
     cfg.selectionLimit = 20;
     cfg.filter = PHPickerFilter.imagesFilter;
     PHPickerViewController *p = [[PHPickerViewController alloc] initWithConfiguration:cfg];
@@ -247,25 +259,65 @@
     [self presentViewController:p animated:YES completion:nil];
 }
 
+/// Lấy ảnh theo từng cách, cách này hỏng thì sang cách kế: file gốc → dữ liệu → UIImage → thư viện ảnh.
+/// done nhận NSData, UIImage hoặc NSError, trên thread bất kỳ.
+static void HTLoadPicked(PHPickerResult *r, void (^done)(id item)) {
+    NSItemProvider *p = r.itemProvider;
+    NSString *type = UTTypeImage.identifier;
+    for (NSString *t in p.registeredTypeIdentifiers)
+        if ([[UTType typeWithIdentifier:t] conformsToType:UTTypeImage]) { type = t; break; }
+
+    void (^fromLibrary)(NSError *) = ^(NSError *why) {
+        NSError *fail = why ?: [NSError errorWithDomain:@"MessHTPN" code:3 userInfo:@{NSLocalizedDescriptionKey: @"Thư viện ảnh không trả về dữ liệu"}];
+        PHAuthorizationStatus s = [PHPhotoLibrary authorizationStatusForAccessLevel:PHAccessLevelReadWrite];
+        PHAsset *asset = r.assetIdentifier && (s == PHAuthorizationStatusAuthorized || s == PHAuthorizationStatusLimited)
+            ? [PHAsset fetchAssetsWithLocalIdentifiers:@[r.assetIdentifier] options:nil].firstObject : nil;
+        if (!asset) { done(fail); return; }
+        PHImageRequestOptions *o = [PHImageRequestOptions new];
+        o.networkAccessAllowed = YES;
+        o.deliveryMode = PHImageRequestOptionsDeliveryModeHighQualityFormat;
+        [PHImageManager.defaultManager requestImageDataAndOrientationForAsset:asset options:o
+            resultHandler:^(NSData *data, NSString *uti, CGImagePropertyOrientation orientation, NSDictionary *info) {
+                done(data.length ? data : (info[PHImageErrorKey] ?: fail));
+            }];
+    };
+    void (^asObject)(NSError *) = ^(NSError *why) {
+        if (![p canLoadObjectOfClass:UIImage.class]) { fromLibrary(why); return; }
+        [p loadObjectOfClass:UIImage.class completionHandler:^(id<NSItemProviderReading> object, NSError *e) {
+            if ([(id)object isKindOfClass:UIImage.class]) done(object);
+            else fromLibrary(e ?: why);
+        }];
+    };
+    [p loadFileRepresentationForTypeIdentifier:type completionHandler:^(NSURL *url, NSError *fileError) {
+        // File tạm bị xóa ngay khi block này kết thúc nên phải đọc hết tại đây.
+        NSData *file = url ? [NSData dataWithContentsOfURL:url] : nil;
+        if (file.length) { done(file); return; }
+        [p loadDataRepresentationForTypeIdentifier:type completionHandler:^(NSData *data, NSError *dataError) {
+            if (data.length) done(data);
+            else asObject(dataError ?: fileError);
+        }];
+    }];
+}
+
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
     [picker dismissViewControllerAnimated:YES completion:nil];
     if (!results.count) return;
     _loading++;
-    NSMutableArray *datas = [NSMutableArray array];
-    for (NSUInteger i = 0; i < results.count; i++) [datas addObject:NSNull.null];
+    NSMutableArray *items = [NSMutableArray array];
+    for (NSUInteger i = 0; i < results.count; i++) [items addObject:NSNull.null];
     dispatch_group_t group = dispatch_group_create();
     [results enumerateObjectsUsingBlock:^(PHPickerResult *r, NSUInteger i, BOOL *stop) {
         dispatch_group_enter(group);
-        [r.itemProvider loadDataRepresentationForTypeIdentifier:@"public.image" completionHandler:^(NSData *data, NSError *e) {
+        HTLoadPicked(r, ^(id item) {
             dispatch_async(dispatch_get_main_queue(), ^{
-                if (data) datas[i] = data;
+                items[i] = item;
                 dispatch_group_leave(group);
             });
-        }];
+        });
     }];
     dispatch_group_notify(group, dispatch_get_main_queue(), ^{
         self->_loading--;
-        [self importPhotos:datas];
+        [self importPhotos:items];
     });
 }
 
@@ -285,19 +337,20 @@
 - (void)imagePickerController:(UIImagePickerController *)picker didFinishPickingMediaWithInfo:(NSDictionary<UIImagePickerControllerInfoKey, id> *)info {
     [picker dismissViewControllerAnimated:YES completion:nil];
     UIImage *image = info[UIImagePickerControllerOriginalImage];
-    NSData *data = image ? UIImageJPEGRepresentation(image, 0.95) : nil;
-    [self importPhotos:@[data ?: (id)NSNull.null]];
+    if (image) [self importPhotos:@[image]];
 }
 
 - (void)pastePhoto {
-    NSArray<UIImage *> *images = UIPasteboard.generalPasteboard.images;
-    if (!images.count) {
-        HTShowError(self, @"Chưa có ảnh nào được copy, hoặc bạn chưa cho phép dán.", nil);
-        return;
-    }
-    NSMutableArray *datas = [NSMutableArray array];
-    for (UIImage *i in images) [datas addObject:UIImageJPEGRepresentation(i, 0.95) ?: (id)NSNull.null];
-    [self importPhotos:datas];
+    // Clipboard có ảnh mới thì dán luôn; ảnh đã dán rồi hoặc chưa có gì thì mở bàn phím để chọn trong CopyHTPN.
+    UIPasteboard *pb = UIPasteboard.generalPasteboard;
+    NSArray *items = pb.hasImages && pb.changeCount != _pasted ? HTPasteboardImages() : @[];
+    if (items.count) [self addPasted:items];
+    else [_pager beginPaste];
+}
+
+- (void)addPasted:(NSArray *)items {
+    _pasted = UIPasteboard.generalPasteboard.changeCount;
+    [self importPhotos:items];
 }
 
 #pragma mark - Vòng đời
@@ -347,14 +400,19 @@ static NSString *HTClean(NSString *s) {
 }
 
 - (void)save {
+    if ([self commit]) [self.navigationController popViewControllerAnimated:YES];
+}
+
+/// Lưu thẻ, báo lỗi nếu không được.
+- (BOOL)commit {
     if (_loading > 0) {
         HTShowError(self, @"Đang xử lý ảnh, chờ chút rồi bấm Lưu lại nhé.", nil);
-        return;
+        return NO;
     }
     NSString *name = HTClean(_name.text), *phone = HTClean(_phone.text);
     if (!name.length && !phone.length) {
         HTShowError(self, @"Nhập ít nhất tên hoặc SĐT", nil);
-        return;
+        return NO;
     }
     HTCustomer *c = [HTCustomer new];
     c.rowID = _customer.rowID;
@@ -370,8 +428,25 @@ static NSString *HTClean(NSString *s) {
         c.threadTitle = self.thread.title.length ? self.thread.title : _customer.threadTitle;
     }
     NSError *error;
-    if ([HTStore.shared save:c error:&error]) [self.navigationController popViewControllerAnimated:YES];
-    else HTShowError(self, @"Không lưu được", error);
+    if (![HTStore.shared save:c error:&error]) {
+        HTShowError(self, @"Không lưu được", error);
+        return NO;
+    }
+    _customer = c;
+    return YES;
+}
+
+- (void)openChat {
+    [self.view endEditing:YES];
+    BOOL unsaved = [self dirty] || (self.thread && ![self.thread.key isEqualToString:_customer.threadKey]);
+    if (!unsaved) { HTOpenChat(_customer, self); return; }
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Lưu thẻ trước khi mở chat?" message:nil
+                                                       preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Sửa tiếp" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Lưu và mở" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        if ([self commit]) HTOpenChat(self->_customer, self);
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
 }
 
 - (void)fillName:(NSString *)name { if (!HTClean(_name.text).length) _name.text = name; }
@@ -415,7 +490,9 @@ static NSString *HTClean(NSString *s) {
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     UITableViewCell *cell = _sections[indexPath.section][indexPath.row];
-    if (cell == _pasteCell) {
+    if (cell == _threadCell) {
+        [self openChat];
+    } else if (cell == _pasteCell) {
         NSString *text = UIPasteboard.generalPasteboard.string;
         if (text.length) [self fillFromMessage:text];
         else HTShowError(self, @"Chưa có tin nhắn nào được copy, hoặc bạn chưa cho phép dán.", nil);

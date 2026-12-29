@@ -10,18 +10,19 @@ if [ ! -d "$SDK" ]; then
 fi
 
 NAME=MessHTPN
+PACKAGE=$(sed -n 's/^Package: //p' control)
 VERSION=$(sed -n 's/^Version: //p' control)
-rm -rf build && mkdir -p build packages
+rm -rf build packages && mkdir -p build packages
 
 # Messenger là app App Store nên chạy arm64, kể cả trên máy A12 trở lên.
-clang -target arm64-apple-ios15.0 -isysroot "$SDK" -fobjc-arc -Os \
+clang -target arm64-apple-ios15.0 -isysroot "$SDK" -fobjc-arc -Os "-DHT_VERSION=@\"$VERSION\"" \
   -Wall -Wextra -Wno-unused-parameter -Werror=objc-method-access \
   -Werror=incompatible-pointer-types -Werror=unguarded-availability-new \
   -fuse-ld=lld -dynamiclib \
   -install_name "/var/jb/Library/MobileSubstrate/DynamicLibraries/$NAME.dylib" \
   -Wl,-adhoc_codesign \
   -framework Foundation -framework UIKit -framework CoreGraphics \
-  -framework LocalAuthentication -framework PhotosUI -framework ImageIO -lsqlite3 \
+  -framework LocalAuthentication -framework PhotosUI -framework Photos -framework UniformTypeIdentifiers -framework ImageIO -lsqlite3 \
   -o "build/$NAME.dylib" Sources/*.m
 
 ROOT=build/root
@@ -33,6 +34,7 @@ find "$ROOT" -type d -exec chmod 755 {} +
 find "$ROOT" -type f -exec chmod 644 {} +
 chmod 755 "$DEST/$NAME.dylib"
 
-DEB="packages/${NAME}_${VERSION}_iphoneos-arm64.deb"
+# DebHTPN đọc mã tweak và số phiên bản từ tên file này.
+DEB="packages/${PACKAGE}_${VERSION}_iphoneos-arm64.deb"
 dpkg-deb --root-owner-group -Zxz -b "$ROOT" "$DEB"
 echo "Xong: $DEB"

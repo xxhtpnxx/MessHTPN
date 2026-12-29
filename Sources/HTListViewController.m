@@ -16,12 +16,14 @@ void HTSetLockEnabled(BOOL enabled) { [NSUserDefaults.standardUserDefaults setBo
 #pragma mark - Dòng khách
 
 @interface HTCustomerCell : UITableViewCell
+@property (nonatomic, copy) void (^onChat)(void);
 - (void)show:(HTCustomer *)c;
 @end
 
 @implementation HTCustomerCell {
     UIImageView *_photo;
     UILabel *_name, *_detail, *_tag;
+    UIButton *_chat;
     NSString *_file;
 }
 
@@ -41,10 +43,16 @@ void HTSetLockEnabled(BOOL enabled) { [NSUserDefaults.standardUserDefaults setBo
         _detail.numberOfLines = 2;
         _tag = [UILabel new];
         _tag.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+        _chat = [UIButton buttonWithType:UIButtonTypeSystem];
+        [_chat setImage:[UIImage systemImageNamed:@"bubble.left.and.bubble.right.fill"] forState:UIControlStateNormal];
+        _chat.accessibilityLabel = @"Mở cuộc trò chuyện";
+        [_chat addTarget:self action:@selector(chat) forControlEvents:UIControlEventTouchUpInside];
+        [NSLayoutConstraint activateConstraints:@[[_chat.widthAnchor constraintEqualToConstant:44], [_chat.heightAnchor constraintEqualToConstant:44]]];
         UIStackView *text = [[UIStackView alloc] initWithArrangedSubviews:@[_name, _detail, _tag]];
         text.axis = UILayoutConstraintAxisVertical;
         text.spacing = 3;
-        UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[_photo, text]];
+        UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[_photo, text, _chat]];
+        [text setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
         row.spacing = 12;
         row.alignment = UIStackViewAlignmentCenter;
         row.translatesAutoresizingMaskIntoConstraints = NO;
@@ -62,7 +70,10 @@ void HTSetLockEnabled(BOOL enabled) { [NSUserDefaults.standardUserDefaults setBo
     return self;
 }
 
+- (void)chat { if (self.onChat) self.onChat(); }
+
 - (void)show:(HTCustomer *)c {
+    _chat.hidden = !c.threadKey.length || !self.onChat;
     _name.text = c.name.length ? c.name : c.phone;
     NSMutableArray *sub = [NSMutableArray array];
     if (c.name.length && c.phone.length) [sub addObject:c.phone];
@@ -250,7 +261,10 @@ void HTSetLockEnabled(BOOL enabled) { [NSUserDefaults.standardUserDefaults setBo
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     HTCustomerCell *cell = [tableView dequeueReusableCellWithIdentifier:@"c" forIndexPath:indexPath];
-    [cell show:_shown[indexPath.row]];
+    HTCustomer *c = _shown[indexPath.row];
+    __weak typeof(self) weakSelf = self;
+    cell.onChat = self.onPick ? nil : ^{ HTOpenChat(c, weakSelf); };
+    [cell show:c];
     return cell;
 }
 

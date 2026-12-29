@@ -12,8 +12,11 @@ void HTSetLockEnabled(BOOL enabled);
 
 #pragma mark - Ảnh
 
-/// Thu nhỏ, lưu thành JPEG (bỏ GPS), trả về tên file. Gọi được từ mọi thread.
-NSString *_Nullable HTPhotoImport(NSData *data);
+/// Thu nhỏ, lưu thành JPEG (bỏ GPS), trả về tên file. Nhận NSData hoặc UIImage; NSError được trả lại
+/// nguyên vẹn. Gọi được từ mọi thread.
+NSString *_Nullable HTPhotoImport(id item, NSError **error);
+/// Ảnh trong clipboard, dạng NSData hoặc UIImage.
+NSArray *HTPasteboardImages(void);
 /// Đọc ảnh ở nền, cạnh dài tối đa `pixels`, trả về trên main thread.
 void HTPhotoLoad(NSString *file, CGFloat pixels, void (^done)(UIImage *_Nullable image));
 
@@ -21,7 +24,11 @@ void HTPhotoLoad(NSString *file, CGFloat pixels, void (^done)(UIImage *_Nullable
 @interface HTPhotoPager : UIView
 @property (nonatomic, copy) NSArray<NSString *> *photos;
 @property (nonatomic, copy, nullable) void (^onTap)(NSInteger index);
+/// Người dùng dán ảnh vào khung (menu Dán, bàn phím hoặc CopyHTPN).
+@property (nonatomic, copy, nullable) void (^onPaste)(NSArray *items);
 - (void)scrollTo:(NSInteger)index;
+/// Mở bàn phím và chờ dán ảnh.
+- (void)beginPaste;
 @end
 
 /// Xem ảnh toàn màn hình, chụm để phóng to.
@@ -46,6 +53,11 @@ void HTPhotoLoad(NSString *file, CGFloat pixels, void (^done)(UIImage *_Nullable
 @interface HTLabelEditViewController : UIViewController
 - (instancetype)initWithLabel:(nullable HTLabel *)label done:(void (^)(HTLabel *label))done;
 @end
+
+#pragma mark - Mở cuộc trò chuyện
+
+/// Đóng màn hình khách hàng rồi mở cuộc trò chuyện đã gắn với khách.
+void HTOpenChat(HTCustomer *customer, UIViewController *from);
 
 #pragma mark - Màn hình
 

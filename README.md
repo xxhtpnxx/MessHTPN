@@ -2,18 +2,21 @@
 
 Tweak iOS rootless (arm64, iOS 15 trở lên) giúp quản lý thông tin khách hàng ngay trong app Messenger.
 
-## Có gì ở v0.2
+## Có gì ở v0.3
 
 - Mở đoạn chat rồi bấm nút nổi: ra đúng thẻ khách đã gắn, hoặc tạo thẻ mới cho chat đó
 - Nút đổi sang màu nhãn khi chat đang mở đã có thẻ
-- Ảnh khách: chụp, chọn từ thư viện, dán; hiển thị lớn, chạm để xem toàn màn hình và phóng to
+- Chạm vào đoạn chat trong thẻ (hoặc biểu tượng chat ở danh sách) để mở thẳng cuộc trò chuyện
+- Ảnh khách: chụp, chọn từ thư viện, hoặc chạm vào khung ảnh để dán (dùng được với CopyHTPN); hiển thị lớn, chạm để xem toàn màn hình và phóng to
 - Tự thêm, sửa, xóa nhãn (nhấn giữ nhãn để sửa hoặc xóa)
 - Copy tin nhắn để tự tách tên, SĐT, địa chỉ
 - Tìm kiếm không cần gõ dấu, lọc theo nhãn, khóa Face ID, xuất CSV
 
 ## Cài đặt
 
-Tải file `.deb` ở tab **Actions** (mục Artifacts của lần build mới nhất), giải nén, mở bằng Sileo hoặc Zebra rồi mở lại Messenger.
+Thêm `xxhtpnxx/MessHTPN` vào DebHTPN, hoặc tải file `.deb` ở mục **Releases**, cài rồi mở lại Messenger.
+
+Để ra bản mới: đổi `Version` trong file `control` rồi push lên `main`, GitHub sẽ tự build và tạo Release.
 
 ## Build
 
