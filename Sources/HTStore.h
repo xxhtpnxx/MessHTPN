@@ -40,6 +40,7 @@ static const int64_t HTDefaultLabelID = 0;
 /// Bổ sung link mở chat mà không đổi thứ tự danh sách.
 - (void)setAvatar:(NSString *)file for:(HTCustomer *)customer;
 - (void)setThreadLink:(NSString *)link for:(HTCustomer *)customer;
+- (void)setPhone:(NSString *)phone for:(HTCustomer *)customer;
 - (BOOL)remove:(HTCustomer *)customer error:(NSError **)error;
 
 - (NSArray<HTLabel *> *)labels;
