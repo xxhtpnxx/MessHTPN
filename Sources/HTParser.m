@@ -56,6 +56,14 @@ static NSString *HTNormalizePhone(NSString *raw) {
     return [d hasPrefix:@"84"] ? [@"0" stringByAppendingString:[d substringFromIndex:2]] : d;
 }
 
+NSArray<NSString *> *HTFindPhones(NSString *text) {
+    NSMutableOrderedSet *out = [NSMutableOrderedSet orderedSet];
+    if (text.length < 9) return @[];
+    for (NSTextCheckingResult *m in [HTRegex(kPhone) matchesInString:text options:0 range:NSMakeRange(0, text.length)])
+        [out addObject:HTNormalizePhone([text substringWithRange:m.range])];
+    return out.array;
+}
+
 HTParsed *HTParseMessage(NSString *text) {
     HTParsed *out = [HTParsed new];
     NSMutableOrderedSet<NSString *> *phones = [NSMutableOrderedSet orderedSet];

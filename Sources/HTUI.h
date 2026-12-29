@@ -78,6 +78,8 @@ NSString *HTOpenChatLog(void);
 - (instancetype)initWithCustomer:(HTCustomer *)customer;
 /// Đoạn chat sẽ gắn vào thẻ khi bấm Lưu.
 @property (nonatomic, strong, nullable) HTThread *thread;
+/// Đoạn chat đang mở phía sau thẻ, để lấy SĐT từ tin nhắn. Chỉ một số khách gửi và ô SĐT trống thì tự điền.
+@property (nonatomic, strong, nullable) HTThread *phoneSource;
 /// Dòng nhắc hiện ở đầu thẻ.
 @property (nonatomic, copy, nullable) NSString *notice;
 /// Ảnh đại diện lấy từ chat đang mở; dùng luôn nếu thẻ chưa có, nếu không thì chờ người dùng chọn.

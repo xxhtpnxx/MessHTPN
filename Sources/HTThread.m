@@ -3,6 +3,7 @@
 // Màn hình chat là MSGThreadViewController, giữ một MSGModel tên _threadViewContext. Messenger đổi tên trường
 // theo phiên bản nên ở đây dò theo tên lúc chạy, và mọi thứ không chắc chắn thì trả về rỗng.
 #import "HTThread.h"
+#import "HTPhoneScan.h"
 #import "HTUI.h"
 #import <mach/mach.h>
 #import <objc/runtime.h>
@@ -380,6 +381,7 @@ static NSString *HTOtherUser(UIViewController *vc, id context) {
         [t loadAvatarInScene:scene];
         [s appendFormat:@"Ảnh đại diện: %@\n", t.avatar ? [NSString stringWithFormat:@"%.0f px", t.avatar.size.width * t.avatar.scale] : @"KHÔNG"];
     }
+    if (t) [s appendString:[HTPhoneScan diagnosticsInScene:scene]];
     [s appendFormat:@"App delegate: %@\nScene delegate: %@\n", NSStringFromClass([(id)UIApplication.sharedApplication.delegate class]),
         NSStringFromClass([(id)scene.delegate class])];
     UIScrollView *list = [self inboxListInScene:scene];

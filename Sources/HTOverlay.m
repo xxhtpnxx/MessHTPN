@@ -1,5 +1,6 @@
 #import "HTUI.h"
 #import "HTParser.h"
+#import "HTPhoneScan.h"
 #import <LocalAuthentication/LocalAuthentication.h>
 
 static const CGFloat kSize = 48;
@@ -107,6 +108,7 @@ static NSString *const kYKey = @"MessHTPN.buttonY";
     if (self.presentedViewController) return;
     HTThread *thread = [HTThread currentInScene:self.view.window.windowScene];
     [thread loadAvatarInScene:self.view.window.windowScene]; // lấy trước khi màn hình bị Face ID che
+    [HTPhoneScan scanVisible:thread scene:self.view.window.windowScene];
     [self authenticate:^(BOOL ok) {
         if (ok && !self.presentedViewController) [self openThread:thread];
     }];
@@ -156,6 +158,7 @@ static NSArray<HTCustomer *> *HTPossibleMatches(HTThread *t, NSArray<HTCustomer 
         if (file) [HTStore.shared setAvatar:file for:match];
         HTEditViewController *card = [[HTEditViewController alloc] initWithCustomer:match];
         card.chatAvatar = thread.avatar;
+        card.phoneSource = thread;
         if (!match.threadTitle.length) card.thread = thread;
         if (!thread.key.length) card.notice = @"Nhận theo tên chat, hãy kiểm tra đúng người";
         [self showCard:card];
@@ -182,6 +185,7 @@ static NSArray<HTCustomer *> *HTPossibleMatches(HTThread *t, NSArray<HTCustomer 
         HTEditViewController *card = [[HTEditViewController alloc] initWithCustomer:c];
         card.thread = thread;
         card.chatAvatar = thread.avatar;
+        card.phoneSource = thread;
         [card fillName:thread.title];
         [self showCard:card];
     }]];
@@ -208,6 +212,7 @@ static NSArray<HTCustomer *> *HTPossibleMatches(HTThread *t, NSArray<HTCustomer 
     HTEditViewController *card = [[HTEditViewController alloc] initWithCustomer:customer];
     card.thread = thread;
     card.chatAvatar = thread.avatar;
+    card.phoneSource = thread;
     card.notice = @"Kiểm tra đúng khách rồi bấm Lưu để gắn với đoạn chat này";
     [self showCard:card];
 }
@@ -219,6 +224,7 @@ static NSArray<HTCustomer *> *HTPossibleMatches(HTThread *t, NSArray<HTCustomer 
         HTEditViewController *card = [[HTEditViewController alloc] initWithCustomer:c];
         card.thread = thread;
         card.chatAvatar = thread.avatar;
+        card.phoneSource = thread;
         card.notice = @"Kiểm tra đúng khách rồi bấm Lưu để gắn với đoạn chat này";
         UINavigationController *nav = weakList.navigationController;
         // Thay danh sách chọn bằng danh sách thường, để bấm Lưu xong quay về đúng chỗ.
@@ -231,16 +237,20 @@ static NSArray<HTCustomer *> *HTPossibleMatches(HTThread *t, NSArray<HTCustomer 
 - (void)refreshButton {
     if (self.presentedViewController || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
     HTThread *t = [HTThread currentInScene:self.view.window.windowScene];
-    NSString *state = [NSString stringWithFormat:@"%lu|%@|%@|%@", (unsigned long)HTStore.shared.revision, t.key ?: @"-", t.title ?: @"-", t.link ?: @"-"];
+    [HTPhoneScan scanVisible:t scene:self.view.window.windowScene]; // cộng dồn khi người dùng cuộn chat
+    BOOL phone = [HTPhoneScan phonesIn:t].firstObject.sender == HTSenderCustomer;
+    NSString *state = [NSString stringWithFormat:@"%d|%lu|%@|%@|%@", phone, (unsigned long)HTStore.shared.revision, t.key ?: @"-", t.title ?: @"-", t.link ?: @"-"];
     if ([state isEqualToString:_buttonState]) return;
     _buttonState = state;
     HTCustomer *c = t ? HTExactMatch(t, [HTStore.shared allCustomers:nil] ?: @[]) : nil;
     if (c && t.link.length && ![t.link isEqualToString:c.threadLink]) [HTStore.shared setThreadLink:t.link for:c];
     UIButtonConfiguration *cfg = _button.configuration;
-    cfg.image = [UIImage systemImageNamed:c ? @"person.crop.circle.badge.checkmark" : t ? @"person.crop.circle.badge.plus" : @"person.text.rectangle"];
+    // Khách vừa cho số mà thẻ chưa có số: đổi biểu tượng để nhắc.
+    BOOL remind = phone && !c.phone.length;
+    cfg.image = [UIImage systemImageNamed:remind ? @"phone.fill.badge.plus" : c ? @"person.crop.circle.badge.checkmark" : t ? @"person.crop.circle.badge.plus" : @"person.text.rectangle"];
     cfg.baseBackgroundColor = c ? HTColor([HTStore.shared labelWithID:c.labelID].rgb) : UIColor.systemBlueColor;
     _button.configuration = cfg;
-    _button.accessibilityLabel = c ? @"Mở thẻ khách của chat này" : t ? @"Thêm khách từ chat này" : @"Khách hàng";
+    _button.accessibilityLabel = remind ? @"Đã thấy số điện thoại khách gửi, mở thẻ" : c ? @"Mở thẻ khách của chat này" : t ? @"Thêm khách từ chat này" : @"Khách hàng";
 }
 
 - (void)showCard:(HTEditViewController *)card {

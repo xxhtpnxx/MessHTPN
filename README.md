@@ -2,8 +2,9 @@
 
 Tweak iOS rootless (arm64, iOS 15 trở lên) giúp quản lý thông tin khách hàng ngay trong app Messenger.
 
-## Có gì ở v0.6
+## Có gì ở v0.7
 
+- Tự nhận SĐT khách gửi trong đoạn chat, quét được cả tin cũ
 - Sao lưu và khôi phục trọn bộ khách, nhãn, ảnh bằng một file (mục ⋯)
 - Mở đoạn chat rồi bấm nút nổi: ra đúng thẻ khách đã gắn, hoặc tạo thẻ mới cho chat đó
 - Tự lấy tên và ảnh đại diện từ chat đang mở

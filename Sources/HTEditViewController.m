@@ -1,11 +1,16 @@
 #import "HTUI.h"
 #import "HTParser.h"
+#import "HTPhoneScan.h"
 #import <Photos/Photos.h>
 #import <PhotosUI/PhotosUI.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 @interface HTEditViewController () <PHPickerViewControllerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
 @end
+
+static NSString *HTClean(NSString *s) {
+    return [s ?: @"" stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
 
 @implementation HTEditViewController {
     HTCustomer *_customer;
@@ -24,7 +29,11 @@
     UITextView *_note;
     NSArray<NSArray<UITableViewCell *> *> *_sections;
     UITableViewCell *_copyCell, *_pasteCell, *_deleteCell, *_threadCell, *_unlinkCell;
-    NSArray<UITableViewCell *> *_photoRows, *_infoRows, *_labelRows, *_addressRows, *_noteRows, *_headRows;
+    NSArray<UITableViewCell *> *_photoRows, *_infoRows, *_labelRows, *_addressRows, *_noteRows, *_headRows, *_phoneCells;
+    UITableViewCell *_phoneCell, *_scanCell;
+    NSArray<HTFoundPhone *> *_found;
+    BOOL _scanning;
+    NSString *_autoPhone; // số vừa tự điền, để ghi chú dưới ô
     BOOL _unlink;
 }
 
@@ -133,11 +142,13 @@
         _pagerHeight.priority = 999;
         _pagerHeight.active = YES;
         _photoRows = @[[self cellWithView:_pager height:100 inset:0], [self cellWithView:[self photoButtons] height:56 inset:12]];
-        _infoRows = @[[self cellWithView:[self phoneRow] height:48 inset:16]];
+        _phoneCell = [self cellWithView:[self phoneRow] height:48 inset:16];
         _labelRows = @[[self cellWithView:_chips height:HTChipBarHeight inset:0]];
         _addressRows = @[[self cellWithView:_address height:60 inset:16]];
         _noteRows = @[[self cellWithView:_note height:90 inset:16]];
     }
+    _infoRows = [@[_phoneCell] arrayByAddingObjectsFromArray:_phoneCells ?: @[]];
+    if (_scanCell) _infoRows = [_infoRows arrayByAddingObject:_scanCell];
     NSMutableArray *sections = [@[_headRows, _labelRows, _infoRows, _noteRows, _addressRows, _photoRows, @[_pasteCell, _copyCell]] mutableCopy];
     if ([self hasThread]) {
         [sections insertObject:@[_threadCell] atIndex:1];
@@ -249,6 +260,82 @@
 }
 
 - (void)pickLabel:(int64_t)labelID { _labelID = labelID; }
+
+#pragma mark - SĐT trong tin nhắn
+
+- (void)setPhoneSource:(HTThread *)phoneSource {
+    _phoneSource = phoneSource;
+    [self refreshFound];
+}
+
+- (void)refreshFound {
+    _found = [HTPhoneScan phonesIn:self.phoneSource];
+    NSMutableArray<HTFoundPhone *> *customer = [NSMutableArray array];
+    for (HTFoundPhone *p in _found) if (p.sender == HTSenderCustomer) [customer addObject:p];
+    if (customer.count == 1 && !HTClean(_phone.text).length) {
+        _phone.text = customer[0].number;
+        _autoPhone = customer[0].number;
+    }
+    [self showFound];
+}
+
+- (void)showFound {
+    NSMutableArray *cells = [NSMutableArray array];
+    for (HTFoundPhone *p in _found) {
+        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+        UIListContentConfiguration *cfg = UIListContentConfiguration.subtitleCellConfiguration;
+        BOOL used = [HTFindPhones(_phone.text ?: @"") containsObject:p.number];
+        cfg.text = p.number;
+        cfg.secondaryText = used && [p.number isEqualToString:_autoPhone] ? @"Tự nhận từ tin nhắn khách gửi, kiểm tra rồi Lưu"
+            : p.sender == HTSenderCustomer ? @"Khách gửi trong chat" : p.sender == HTSenderMe ? @"Bạn gửi trong chat" : @"Thấy trong chat";
+        cfg.secondaryTextProperties.color = UIColor.secondaryLabelColor;
+        cfg.image = [UIImage systemImageNamed:@"text.bubble"];
+        cell.contentConfiguration = cfg;
+        cell.accessoryType = used ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+        [cells addObject:cell];
+    }
+    _phoneCells = cells;
+    _scanCell = self.phoneSource ? [self actionCell:_scanning ? @"Đang quét tin cũ… chạm để dừng" : @"Quét SĐT trong tin nhắn cũ hơn"
+                                             symbol:_scanning ? @"stop.circle" : @"text.magnifyingglass" color:UIColor.systemBlueColor] : nil;
+    [self rebuildSections];
+}
+
+- (void)useFound:(HTFoundPhone *)p {
+    NSString *current = HTClean(_phone.text);
+    if ([HTFindPhones(current) containsObject:p.number]) return;
+    if (!current.length) {
+        _phone.text = p.number;
+        [self showFound];
+        return;
+    }
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:p.number message:[@"Thẻ đang có số " stringByAppendingString:current]
+                                                       preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Thay số đang có" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        self->_phone.text = p.number;
+        [self showFound];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Thêm vào ghi chú" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        NSString *note = HTClean(self->_note.text), *line = [@"SĐT khác: " stringByAppendingString:p.number];
+        if (![note containsString:p.number]) self->_note.text = note.length ? [NSString stringWithFormat:@"%@\n%@", note, line] : line;
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Hủy" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+- (void)toggleScan {
+    if (_scanning) { [HTPhoneScan stop]; return; }
+    [self.view endEditing:YES];
+    _scanning = YES;
+    [self showFound];
+    __weak typeof(self) weakSelf = self;
+    [HTPhoneScan scanOlder:self.phoneSource scene:self.view.window.windowScene progress:^(NSInteger page) {} done:^(BOOL found) {
+        typeof(self) me = weakSelf;
+        if (!me) return;
+        me->_scanning = NO;
+        [me refreshFound];
+        if (!found && me.viewIfLoaded.window && !me.presentedViewController) HTShowError(me, @"Không thấy thêm SĐT nào trong phần tin nhắn đã quét.", nil);
+    }];
+}
 
 #pragma mark - Đoạn chat
 
@@ -456,10 +543,7 @@ static void HTLoadPicked(PHPickerResult *r, void (^done)(id item)) {
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
     self.navigationController.modalInPresentation = NO;
-}
-
-static NSString *HTClean(NSString *s) {
-    return [s ?: @"" stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (self.isMovingFromParentViewController || self.navigationController.isBeingDismissed) [HTPhoneScan stop];
 }
 
 - (BOOL)dirty {
@@ -575,7 +659,11 @@ static NSString *HTClean(NSString *s) {
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     UITableViewCell *cell = _sections[indexPath.section][indexPath.row];
-    if (cell == _threadCell) {
+    if ([_phoneCells containsObject:cell]) {
+        [self useFound:_found[[_phoneCells indexOfObject:cell]]];
+    } else if (cell == _scanCell) {
+        [self toggleScan];
+    } else if (cell == _threadCell) {
         [self openChat];
     } else if (cell == _pasteCell) {
         NSString *text = UIPasteboard.generalPasteboard.string;

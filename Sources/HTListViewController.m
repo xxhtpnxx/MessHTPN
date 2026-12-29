@@ -484,6 +484,7 @@ static NSString *HTWhen(NSDate *date) {
     HTEditViewController *card = [[HTEditViewController alloc] initWithCustomer:c];
     card.thread = thread;
     card.chatAvatar = thread.avatar;
+    card.phoneSource = thread;
     card.notice = [NSString stringWithFormat:@"Bấm Lưu để gắn khách này với chat đang mở: %@", thread.title];
     [self.navigationController pushViewController:card animated:YES];
 }
