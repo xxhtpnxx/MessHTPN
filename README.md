@@ -46,3 +46,8 @@ File cơ sở dữ liệu không được mã hóa riêng: Face ID khóa màn h�
 Tweak không hook Messenger mà tìm `MSGThreadViewController` trên màn hình rồi đọc `_threadViewContext` (đã kiểm tra cấu trúc trên Messenger 590). Tên các lớp này
 lấy từ mã nguồn mở [SNMessenger](https://github.com/NguyenASang/SNMessenger). Nếu bản Messenger mới làm hỏng phần này,
 mở một đoạn chat, bấm nút nổi, vào danh sách khách, chọn **⋯ → Copy thông tin chẩn đoán** rồi gửi lại.
+
+## File sao lưu ở đâu
+
+Mặc định lưu vào `/var/jb/var/mobile/Documents/HTPN-SaoLuu`, xem bằng Filza. Xóa app không mất, nhưng **gỡ jailbreak hoặc
+restore máy thì mất**, nên thỉnh thoảng hãy gửi thêm một bản lên iCloud hay máy khác. Máy không cho ghi vào đó thì tweak hỏi chỗ lưu.
