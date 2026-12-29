@@ -166,6 +166,21 @@ static HTStep HTScrollStep(HTCustomer *c, UIWindowScene *scene) {
 
 #pragma mark -
 
+void HTOpenChatInScene(HTCustomer *c, UIWindowScene *scene) {
+    if (HTIsChatOf([HTThread currentInScene:scene], c)) return;
+    gLog = @"";
+    // Đang ở chat khác thì về hộp thư trước, để không nhầm chat cũ với chat vừa mở.
+    UINavigationController *nav = [HTThread chatControllerInScene:scene].navigationController;
+    [nav popToRootViewControllerAnimated:NO];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((nav ? 0.5 : 0.05) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        HTStep visible = ^(void (^started)(BOOL)) { started(HTSelectVisible([HTThread inboxListInScene:scene], c.threadTitle)); };
+        NSMutableArray *steps = [NSMutableArray arrayWithObject:@[@"dòng đang hiện", visible]];
+        [steps addObjectsFromArray:HTLinkSteps(c, scene)];
+        [steps addObject:@[@"cuộn hộp thư", HTScrollStep(c, scene)]];
+        HTRun(steps, c, scene);
+    });
+}
+
 void HTOpenChat(HTCustomer *c, UIViewController *from) {
     UIWindowScene *scene = from.view.window.windowScene;
     BOOL here = HTIsChatOf([HTThread currentInScene:scene], c);
@@ -173,18 +188,5 @@ void HTOpenChat(HTCustomer *c, UIViewController *from) {
         HTShowError(from, @"Thẻ này chưa gắn với chat nào. Bạn mở chat đó trong Messenger, bấm nút nổi rồi bấm Lưu.", nil);
         return;
     }
-    [from.navigationController dismissViewControllerAnimated:YES completion:^{
-        if (here) return;
-        gLog = @"";
-        // Đang ở chat khác thì về hộp thư trước, để không nhầm chat cũ với chat vừa mở.
-        UINavigationController *nav = [HTThread chatControllerInScene:scene].navigationController;
-        [nav popToRootViewControllerAnimated:NO];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((nav ? 0.5 : 0.05) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            HTStep visible = ^(void (^started)(BOOL)) { started(HTSelectVisible([HTThread inboxListInScene:scene], c.threadTitle)); };
-            NSMutableArray *steps = [NSMutableArray arrayWithObject:@[@"dòng đang hiện", visible]];
-            [steps addObjectsFromArray:HTLinkSteps(c, scene)];
-            [steps addObject:@[@"cuộn hộp thư", HTScrollStep(c, scene)]];
-            HTRun(steps, c, scene);
-        });
-    }];
+    [from.navigationController dismissViewControllerAnimated:YES completion:^{ HTOpenChatInScene(c, scene); }];
 }
