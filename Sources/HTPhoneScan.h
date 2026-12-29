@@ -18,6 +18,8 @@ typedef NS_ENUM(NSInteger, HTSender) {
 @interface HTPhoneScan : NSObject
 /// Quét phần đang nhìn thấy và cộng dồn vào kết quả của đoạn chat này.
 + (void)scanVisible:(HTThread *)thread scene:(nullable UIWindowScene *)scene;
+/// Như trên, nhưng bỏ qua nếu danh sách tin chưa thay đổi từ lần trước. Dùng cho việc kiểm tra định kỳ.
++ (void)scanIfChanged:(HTThread *)thread scene:(nullable UIWindowScene *)scene;
 /// Số khách gửi đứng trước, số của mình đứng cuối.
 + (NSArray<HTFoundPhone *> *)phonesIn:(HTThread *)thread;
 /// Đọc toàn bộ tin nhắn cũ đã lưu trong máy, không cần cuộn. Mỗi đoạn chat nhiều nhất một lần mỗi phút.
