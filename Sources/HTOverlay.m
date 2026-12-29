@@ -3,9 +3,17 @@
 #import "HTPhoneScan.h"
 #import <LocalAuthentication/LocalAuthentication.h>
 
-static const CGFloat kSize = 48;
-static NSString *const kSideKey = @"MessHTPN.buttonLeft";
-static NSString *const kYKey = @"MessHTPN.buttonY";
+static const CGFloat kSize = 32;
+// Vị trí kéo tay, nhớ riêng cho hộp thư và cho màn hình chat (tỉ lệ 0…1 của vùng cho phép).
+static NSString *const kInboxKey = @"MessHTPN.posInbox";
+static NSString *const kChatKey = @"MessHTPN.posChat";
+
+/// Nút nhỏ nhưng vùng chạm vẫn đủ 44 điểm.
+@interface HTFloatButton : UIButton
+@end
+@implementation HTFloatButton
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event { return CGRectContainsPoint(CGRectInset(self.bounds, -6, -6), point); }
+@end
 
 @interface HTNavigationController : UINavigationController
 @property (nonatomic, copy) void (^onClose)(void);
@@ -30,6 +38,8 @@ static NSString *const kYKey = @"MessHTPN.buttonY";
     UIView *_cover;
     __weak UIWindow *_previousKey;
     NSString *_buttonState;
+    BOOL _inChat, _dragging;
+    NSUInteger _tick;
     BOOL _authenticating;
     BOOL _needsUnlock;   // vừa rời app, phải mở khóa lại
     BOOL _autoPrompt;    // chỉ tự hỏi Face ID một lần mỗi lần quay lại
@@ -38,47 +48,64 @@ static NSString *const kYKey = @"MessHTPN.buttonY";
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.clearColor;
-    _button = [UIButton buttonWithType:UIButtonTypeSystem];
+    _button = [HTFloatButton buttonWithType:UIButtonTypeSystem];
     UIButtonConfiguration *cfg = UIButtonConfiguration.filledButtonConfiguration;
+    cfg.preferredSymbolConfigurationForImage = [UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightSemibold];
     cfg.image = [UIImage systemImageNamed:@"person.text.rectangle"];
     cfg.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
     cfg.contentInsets = NSDirectionalEdgeInsetsZero;
     _button.configuration = cfg;
-    _button.alpha = 0.85;
+    _button.alpha = 0.95;
     _button.accessibilityLabel = @"Khách hàng";
     [_button addTarget:self action:@selector(open) forControlEvents:UIControlEventTouchUpInside];
     [_button addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(drag:)]];
     [self.view addSubview:_button];
 }
 
+/// Vùng cho phép của tâm nút.
 - (CGRect)area {
-    return CGRectInset(UIEdgeInsetsInsetRect(self.view.bounds, self.view.safeAreaInsets), 8, 8);
+    CGRect r = UIEdgeInsetsInsetRect(self.view.bounds, self.view.safeAreaInsets);
+    return CGRectInset(r, kSize / 2 + 4, kSize / 2 + 2);
+}
+
+- (CGPoint)home {
+    CGRect a = [self area];
+    NSString *saved = [NSUserDefaults.standardUserDefaults stringForKey:_inChat ? kChatKey : kInboxKey];
+    if (saved) {
+        CGPoint p = CGPointFromString(saved);
+        return CGPointMake(CGRectGetMinX(a) + MIN(MAX(p.x, 0), 1) * a.size.width, CGRectGetMinY(a) + MIN(MAX(p.y, 0), 1) * a.size.height);
+    }
+    CGFloat top = self.view.safeAreaInsets.top;
+    // Hộp thư: ngang chữ "messenger", ngay bên phải chữ. Trong chat: dưới thanh tiêu đề, sát phải, để không che tên khách.
+    return _inChat ? CGPointMake(CGRectGetMaxX(a) - 4, top + 44 + 8 + kSize / 2) : CGPointMake(self.view.bounds.size.width * 0.46, top + 22);
 }
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
-    CGRect a = [self area];
-    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
-    CGFloat ratio = [d objectForKey:kYKey] ? MIN(MAX([d doubleForKey:kYKey], 0), 1) : 0.6;
-    CGFloat x = [d boolForKey:kSideKey] ? CGRectGetMinX(a) : CGRectGetMaxX(a) - kSize;
-    _button.frame = CGRectMake(x, CGRectGetMinY(a) + ratio * (CGRectGetHeight(a) - kSize), kSize, kSize);
+    if (_dragging) return;
+    _button.bounds = CGRectMake(0, 0, kSize, kSize);
+    _button.center = [self home];
+}
+
+- (void)setInChat:(BOOL)inChat {
+    if (inChat == _inChat) return;
+    _inChat = inChat;
+    if (!_dragging) [UIView animateWithDuration:0.2 animations:^{ self->_button.center = [self home]; }];
 }
 
 - (void)drag:(UIPanGestureRecognizer *)pan {
+    if (pan.state == UIGestureRecognizerStateBegan) _dragging = YES;
     CGPoint t = [pan translationInView:self.view];
     [pan setTranslation:CGPointZero inView:self.view];
-    _button.center = CGPointMake(_button.center.x + t.x, _button.center.y + t.y);
-    if (pan.state != UIGestureRecognizerStateEnded && pan.state != UIGestureRecognizerStateCancelled) return;
     CGRect a = [self area];
-    CGFloat span = CGRectGetHeight(a) - kSize;
-    CGFloat ratio = span > 0 ? (CGRectGetMinY(_button.frame) - CGRectGetMinY(a)) / span : 0.5;
-    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
-    [d setBool:_button.center.x < CGRectGetMidX(self.view.bounds) forKey:kSideKey];
-    [d setDouble:MIN(MAX(ratio, 0), 1) forKey:kYKey];
-    [UIView animateWithDuration:0.2 animations:^{
-        [self.view setNeedsLayout];
-        [self.view layoutIfNeeded];
-    }];
+    CGPoint c = CGPointMake(MIN(MAX(_button.center.x + t.x, CGRectGetMinX(a)), CGRectGetMaxX(a)),
+                            MIN(MAX(_button.center.y + t.y, CGRectGetMinY(a)), CGRectGetMaxY(a)));
+    _button.center = c;
+    if (pan.state != UIGestureRecognizerStateEnded && pan.state != UIGestureRecognizerStateCancelled) return;
+    _dragging = NO;
+    if (a.size.width <= 0 || a.size.height <= 0) return;
+    CGPoint ratio = CGPointMake((c.x - CGRectGetMinX(a)) / a.size.width, (c.y - CGRectGetMinY(a)) / a.size.height);
+    [NSUserDefaults.standardUserDefaults setObject:NSStringFromCGPoint(ratio) forKey:_inChat ? kChatKey : kInboxKey];
 }
 
 #pragma mark - Khóa
@@ -236,7 +263,8 @@ static NSArray<HTCustomer *> *HTPossibleMatches(HTThread *t, NSArray<HTCustomer 
 - (void)refreshButton {
     if (self.presentedViewController || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
     HTThread *t = [HTThread currentInScene:self.view.window.windowScene];
-    [HTPhoneScan scanVisible:t scene:self.view.window.windowScene]; // cộng dồn khi người dùng cuộn chat
+    [self setInChat:t != nil];
+    if (_tick++ % 2 == 0) [HTPhoneScan scanVisible:t scene:self.view.window.windowScene]; // cộng dồn khi người dùng cuộn chat
     BOOL phone = [HTPhoneScan phonesIn:t].firstObject.sender == HTSenderCustomer;
     NSString *state = [NSString stringWithFormat:@"%d|%lu|%@|%@|%@", phone, (unsigned long)HTStore.shared.revision, t.key ?: @"-", t.title ?: @"-", t.link ?: @"-"];
     if ([state isEqualToString:_buttonState]) return;
@@ -357,10 +385,10 @@ static HTOverlayWindow *gWindow;
     gWindow.overrideUserInterfaceStyle = HTStyle();
     gWindow.rootViewController = [HTRootViewController new];
     gWindow.hidden = NO;
-    NSTimer *timer = [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *t) {
+    NSTimer *timer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t) {
         [(HTRootViewController *)gWindow.rootViewController refreshButton];
     }];
-    timer.tolerance = 0.3;
+    timer.tolerance = 0.1;
 }
 
 // Chạm ngoài nút nổi thì trả về cho Messenger.
